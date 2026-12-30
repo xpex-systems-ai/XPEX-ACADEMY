@@ -14,6 +14,13 @@ from src.db.courses.certifications import (
     CertificateUser,
     CertificateUserRead,
 )
+from src.db.courses.activities import Activity, ActivityTypeEnum
+from src.db.courses.assignments import (
+    Assignment,
+    AssignmentTask,
+    AssignmentUserSubmission,
+    AssignmentUserSubmissionStatus,
+)
 from src.db.courses.courses import Course
 from src.db.courses.chapter_activities import ChapterActivity
 from src.db.trail_steps import TrailStep
@@ -443,6 +450,79 @@ async def is_course_fully_completed(
     return completed_activities >= total_activities
 
 
+async def _required_assessments_passed(
+    user_id: int, course_id: int, db_session: AsyncSession
+) -> bool:
+    """Require a finalized passing grade for each published assessment in the course.
+
+    Trail steps alone are not proof of passing. Fail closed for a published
+    assignment activity with no unique published assessment, no graded
+    submission for this learner, or no positive grading capacity.
+    """
+    # Local import avoids the existing assignment -> certification dependency.
+    from src.services.courses.activities.assignments import compute_assignment_grade
+
+    activity_ids = set((await db_session.execute(
+        select(Activity.id)
+        .join(ChapterActivity, ChapterActivity.activity_id == Activity.id)
+        .where(
+            ChapterActivity.course_id == course_id,
+            Activity.course_id == course_id,
+            Activity.published == True,
+            Activity.activity_type == ActivityTypeEnum.TYPE_ASSIGNMENT,
+        )
+    )).scalars().all())
+    if not activity_ids:
+        return True
+
+    assignments = (await db_session.execute(
+        select(Assignment).where(
+            Assignment.course_id == course_id,
+            Assignment.activity_id.in_(activity_ids),
+            Assignment.published == True,
+        )
+    )).scalars().all()
+    if (
+        len(assignments) != len(activity_ids)
+        or {assignment.activity_id for assignment in assignments} != activity_ids
+    ):
+        return False
+
+    for assignment in assignments:
+        submission = (await db_session.execute(
+            select(AssignmentUserSubmission).where(
+                AssignmentUserSubmission.assignment_id == assignment.id,
+                AssignmentUserSubmission.user_id == user_id,
+            )
+        )).scalars().first()
+        if (
+            submission is None
+            or submission.submission_status != AssignmentUserSubmissionStatus.GRADED
+        ):
+            return False
+
+        max_grade = (await db_session.execute(
+            select(func.coalesce(func.sum(AssignmentTask.max_grade_value), 0)).where(
+                AssignmentTask.assignment_id == assignment.id,
+                AssignmentTask.course_id == course_id,
+                AssignmentTask.org_id == assignment.org_id,
+                AssignmentTask.activity_id == assignment.activity_id,
+            )
+        )).scalar_one()
+        if max_grade <= 0:
+            return False
+        result = compute_assignment_grade(
+            submission.grade,
+            max_grade,
+            assignment.grading_type,
+            passing_score=assignment.passing_score,
+        )
+        if not result["passed"]:
+            return False
+
+    return True
+
+
 async def check_course_completion_and_create_certificate(
     request: Request,
     user_id: int,
@@ -450,7 +530,7 @@ async def check_course_completion_and_create_certificate(
     db_session: AsyncSession,
 ) -> bool:
     """
-    Check if all activities in a course are completed and create certificate if so.
+    Issue a certificate only when every activity is complete and each required assessment is passed.
 
     NOTE: Returns True only when this call *creates a new certificate row*.
     That is False for courses without a certification even when the course is
@@ -491,6 +571,8 @@ async def check_course_completion_and_create_certificate(
         certification = (await db_session.execute(statement)).scalars().first()
         
         if certification and certification.id:
+            if not await _required_assessments_passed(user_id, course_id, db_session):
+                return False
             # SECURITY: Create certificate user link (system operation, no RBAC needed here)
             # This is called from mark_activity_as_done_for_user which already has proper RBAC checks
             try:
