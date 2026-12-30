@@ -32,7 +32,18 @@ export const poloBrandingPresets: Record<string, Partial<PoloBranding>> = {
   },
 }
 
-export function applyPoloBrandingPreset(slug: string, branding: PoloBranding): PoloBranding {
+export function applyPoloBrandingPreset(slug: string, branding: PoloBranding, centralAcademy = false): PoloBranding {
+  // A deployment explicitly dedicated to the Academy may use the canonical
+  // tenant without inheriting the historical Kelle reference-polo artwork.
+  // Named polo presets and existing deployments remain unchanged.
+  if (centralAcademy && slug === 'default') {
+    return {
+      ...branding,
+      central_academy: true,
+      tagline: branding.tagline ?? 'Aprenda. Pratique. Construa.',
+      footer_credit: branding.footer_credit ?? 'Tecnologia XPeX Academy',
+    }
+  }
   const preset = poloBrandingPresets[slug]
   if (!preset) return branding
 

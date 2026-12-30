@@ -67,6 +67,9 @@
   background-color: #13263a !important;
 }
 
+/* Preserve readable native course and lesson headings on the dark shell. */
+.xpex-learning-shell h1.text-gray-950,
+.xpex-learning-shell h2.text-gray-950,
 .xpex-learning-shell .text-gray-900,
 .xpex-learning-shell .text-gray-800,
 .xpex-learning-shell .text-gray-700,

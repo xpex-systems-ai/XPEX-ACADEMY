@@ -22,6 +22,21 @@ export function PoloIdentityHero({ branding }: { branding: PoloBranding }) {
     </section>
   }
 
+  if (branding.central_academy) {
+    return <section className="xpex-polo-hero" aria-label={`Identidade da ${branding.organization_name}`}>
+      <div aria-hidden="true" className="xpex-polo-hero-grid" />
+      <div className="xpex-polo-hero-content">
+        <div className="xpex-polo-hero-copy">
+          <div className="xpex-polo-brand-lockup"><BrandMark branding={branding}/><div><p className="xpex-label">Escola de inteligência artificial</p><p className="xpex-polo-brand-name">{branding.organization_name}</p></div></div>
+          <p className="xpex-label mt-8">Núcleo central · Visão geral</p>
+          <h1>{branding.organization_name}</h1>
+          <p className="xpex-polo-hero-tagline">{branding.tagline}</p>
+        </div>
+      </div>
+      {branding.footer_credit ? <p className="xpex-polo-hero-credit">{branding.footer_credit}</p> : null}
+    </section>
+  }
+
   const primary = branding.primary_color ?? '#ff7a00'
   const accent = branding.accent_color ?? '#00d4ff'
   const background = branding.background ?? '#07111f'
