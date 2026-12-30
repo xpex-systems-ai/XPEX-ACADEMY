@@ -2452,15 +2452,35 @@ async def update_assignment_submission(
     # Check if user is an instructor/admin (has UPDATE permission)
     is_instructor = await _is_assignment_instructor(request, current_user, course.course_uuid, db_session)
 
+    reassigned = False
     if is_instructor:
         # Instructors/admins can update any submission (e.g., for grading)
         await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
-        # Identity remains scoped to the original, authorized submission.
-        if (
-            assignment_user_submission_object.assignment_id != assignment.id
-            or assignment_user_submission_object.user_id not in (None, user_id)
-        ):
-            raise HTTPException(status_code=400, detail="Submission identity cannot be changed")
+        if assignment_user_submission_object.user_id not in (None, user_id):
+            raise HTTPException(status_code=400, detail="Submission learner cannot be changed")
+        # Preserve the existing instructor reassignment contract, but only within
+        # the already authorized course and organization. A grade from the old
+        # assessment must not certify a different assessment.
+        target_id = assignment_user_submission_object.assignment_id
+        if target_id != assignment.id:
+            target = (await db_session.execute(
+                select(Assignment).where(
+                    Assignment.id == target_id,
+                    Assignment.course_id == course.id,
+                    Assignment.org_id == course.org_id,
+                )
+            )).scalars().first()
+            if target is None or assignment.org_id != course.org_id:
+                raise HTTPException(status_code=400, detail="Submission reassignment must stay within the same course and organization")
+            existing = (await db_session.execute(
+                select(AssignmentUserSubmission.id).where(
+                    AssignmentUserSubmission.assignment_id == target.id,
+                    AssignmentUserSubmission.user_id == user_id,
+                )
+            )).scalars().first()
+            if existing is not None:
+                raise HTTPException(status_code=409, detail="Learner already has a submission for the target assignment")
+            reassigned = True
     else:
         # Regular users need READ access and can only update their own submissions
         await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
@@ -2474,7 +2494,8 @@ async def update_assignment_submission(
                 setattr(assignment_user_submission_object, protected_field, None)
 
     needs_certificate_recheck = is_instructor and (
-        assignment_user_submission_object.grade is not None
+        reassigned
+        or assignment_user_submission_object.grade is not None
         or assignment_user_submission_object.submission_status is not None
     )
 
@@ -2482,6 +2503,10 @@ async def update_assignment_submission(
     for var, value in vars(assignment_user_submission_object).items():
         if value is not None:
             setattr(assignment_user_submission, var, value)
+    if reassigned:
+        assignment_user_submission.grade = 0
+        assignment_user_submission.submission_status = AssignmentUserSubmissionStatus.PENDING
+        assignment_user_submission.overall_feedback = None
     assignment_user_submission.update_date = str(_local_now_naive())
 
     # Insert Assignment User Submission in DB
