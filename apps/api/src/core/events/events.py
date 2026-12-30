@@ -127,7 +127,7 @@ def startup_app(app: FastAPI) -> Callable:
         await _reconcile_xpex_official_catalog()
         if wave1_schema_ready:
             await _reconcile_xpex_wave1()
-            if os.environ.get("XPEX_WAVE1_MEDIA_CANARY_ON_START", "0") == "1":
+            if os.environ.get("XPEX_LAB_LEAN_RUNTIME", "0") != "1" and os.environ.get("XPEX_WAVE1_MEDIA_CANARY_ON_START", "0") == "1":
                 global _xpex_wave1_media_task
                 _xpex_wave1_media_task = asyncio.create_task(_run_xpex_wave1_media_canary())
             else:
@@ -141,20 +141,21 @@ def startup_app(app: FastAPI) -> Callable:
         global _cleanup_task
         _cleanup_task = asyncio.create_task(_periodic_migration_cleanup())
 
-        from src.services.utils.hls_jobs import start_consumer
-
-        start_consumer()
-
-        from src.services.utils.caption_jobs import (
-            start_consumer as start_captions_consumer,
-        )
-
-        start_captions_consumer()
-
-        from src.services.xpex.launch002_v2 import start_launch002_v2
-
-        global _xpex_launch002_task
-        _xpex_launch002_task = start_launch002_v2()
+        # Lean mode is explicit and limited to the controlled lab. Do not
+        # start media/editorial consumers; auth, learning, database and cleanup
+        # are identical. Normal deployments retain the original behavior.
+        if os.environ.get("XPEX_LAB_LEAN_RUNTIME", "0") == "1":
+            logger.info("XPEX_LAB_LEAN: audiovisual consumers disabled for learning validation")
+        else:
+            from src.services.utils.hls_jobs import start_consumer
+            start_consumer()
+            from src.services.utils.caption_jobs import (
+                start_consumer as start_captions_consumer,
+            )
+            start_captions_consumer()
+            from src.services.xpex.launch002_v2 import start_launch002_v2
+            global _xpex_launch002_task
+            _xpex_launch002_task = start_launch002_v2()
 
         run_ee_startup(app)
 

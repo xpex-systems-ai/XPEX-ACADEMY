@@ -10,6 +10,16 @@ export PYTHONIOENCODING=utf-8
 # /api/v1 to Next.js and its public backend URL proxies back to itself.
 PUBLIC_PORT="${PORT:-80}"
 WEB_PORT="${WEB_PORT:-8000}"
+
+# The opt-in lab profile is for reading lessons and
+# assessment validation only; it must never run audiovisual/collab jobs.
+if [ "${XPEX_LAB_LEAN_RUNTIME:-0}" = "1" ]; then
+    case "${XPEX_WAVE1_MEDIA_CANARY_ON_START:-0}:${XPEX_COURSE001_VIDEO_CANARY_ON_START:-0}:${XPEX_COURSE001_MEDIA_REPAIR_ON_START:-0}:${XPEX_COURSE001_VIDEO_V2_RESET_ON_START:-0}:${XPEX_COURSE001_PREPARE_ON_START-0}:${XPEX_LAUNCH002_ON_START:-0}" in
+        0:0:0:0:0:0) ;;
+        *) echo "XPEX_LAB_LEAN BLOCKED incompatible media or editorial startup job"; exit 97 ;;
+    esac
+    echo "XPEX_LAB_LEAN enabled; collaboration unavailable; use only for controlled learning tests"
+fi
 /app/render-nginx-config.sh \
     /etc/nginx/conf.d/default.conf \
     /tmp/nginx-default.conf \
@@ -132,11 +142,17 @@ if [ "${XPEX_FIRST_STUDENT_FLOW_ON_START:-${XPEX_OPS_ENROLL_ON_START:-0}}" = "1"
     ) || echo "XPEX_FIRST_FLOW bootstrap blocked; application startup will continue"
 fi
 
-# Start the services
-# Use server-wrapper.js for runtime environment variable injection
+# Start services.
+# Use server-wrapper.js for runtime environment variable injection.
 PORT="$WEB_PORT" pm2 start server-wrapper.js --cwd /app/web --name learnhouse-web > /dev/null 2>&1
-pm2 start uv --cwd /app/api --name learnhouse-api -- run app.py
-pm2 start node --cwd /app/collab --name learnhouse-collab -- dist/index.js
+if [ "${XPEX_LAB_LEAN_RUNTIME:-0}" = "1" ]; then
+    # Dependency resolution occurs at image build time; avoid sync and transient
+    # resource spikes when this already-built lab image starts.
+    pm2 start uv --cwd /app/api --name learnhouse-api -- run --no-sync app.py
+else
+    pm2 start uv --cwd /app/api --name learnhouse-api -- run app.py
+    pm2 start node --cwd /app/collab --name learnhouse-collab -- dist/index.js
+fi
 
 # Check if the services are running and log the status
 pm2 status
