@@ -462,22 +462,34 @@ async def _required_assessments_passed(
     # Local import avoids the existing assignment -> certification dependency.
     from src.services.courses.activities.assignments import compute_assignment_grade
 
-    activity_ids = set((await db_session.execute(
-        select(Activity.id)
+    course_org_id = (await db_session.execute(
+        select(Course.org_id).where(Course.id == course_id)
+    )).scalar_one_or_none()
+    if course_org_id is None:
+        return False
+
+    activities = (await db_session.execute(
+        select(Activity.id, Activity.course_id, Activity.org_id, ChapterActivity.org_id)
         .join(ChapterActivity, ChapterActivity.activity_id == Activity.id)
         .where(
             ChapterActivity.course_id == course_id,
-            Activity.course_id == course_id,
             Activity.published == True,
             Activity.activity_type == ActivityTypeEnum.TYPE_ASSIGNMENT,
         )
-    )).scalars().all())
+    )).all()
+    if any(
+        activity_course != course_id or activity_org != course_org_id or link_org != course_org_id
+        for _, activity_course, activity_org, link_org in activities
+    ):
+        return False
+    activity_ids = {activity_id for activity_id, _, _, _ in activities}
     if not activity_ids:
         return True
 
     assignments = (await db_session.execute(
         select(Assignment).where(
             Assignment.course_id == course_id,
+            Assignment.org_id == course_org_id,
             Assignment.activity_id.in_(activity_ids),
             Assignment.published == True,
         )
@@ -489,16 +501,16 @@ async def _required_assessments_passed(
         return False
 
     for assignment in assignments:
-        submission = (await db_session.execute(
+        submissions = (await db_session.execute(
             select(AssignmentUserSubmission).where(
                 AssignmentUserSubmission.assignment_id == assignment.id,
                 AssignmentUserSubmission.user_id == user_id,
             )
-        )).scalars().first()
-        if (
-            submission is None
-            or submission.submission_status != AssignmentUserSubmissionStatus.GRADED
-        ):
+        )).scalars().all()
+        if len(submissions) != 1:
+            return False
+        submission = submissions[0]
+        if submission.submission_status != AssignmentUserSubmissionStatus.GRADED:
             return False
 
         max_grade = (await db_session.execute(
@@ -521,6 +533,30 @@ async def _required_assessments_passed(
             return False
 
     return True
+
+
+async def revoke_ineligible_course_certificates(
+    user_id: int, course_id: int, db_session: AsyncSession
+) -> int:
+    """Remove only this learner's certificate links if assessment eligibility changed.
+
+    The grading caller must flush its pending changes first and commit the
+    revocation in the same transaction as the grade/status mutation. This
+    protects a previously issued certificate from a failed or pending regrade.
+    """
+    links = (await db_session.execute(
+        select(CertificateUser)
+        .join(Certifications, Certifications.id == CertificateUser.certification_id)
+        .where(
+            CertificateUser.user_id == user_id,
+            Certifications.course_id == course_id,
+        )
+    )).scalars().all()
+    if not links or await _required_assessments_passed(user_id, course_id, db_session):
+        return 0
+    for link in links:
+        await db_session.delete(link)
+    return len(links)
 
 
 async def check_course_completion_and_create_certificate(
@@ -712,3 +748,4 @@ async def get_all_user_certificates(
         })
 
     return result
+
