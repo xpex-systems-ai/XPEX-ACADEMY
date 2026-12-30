@@ -1,19 +1,11 @@
 import logging
 import secrets
-from typing import List
+from datetime import UTC, datetime
 from uuid import uuid4
-from datetime import datetime
-from sqlmodel import select, func
-from sqlmodel.ext.asyncio.session import AsyncSession
+
 from fastapi import HTTPException, Request
-from src.db.courses.certifications import (
-    Certifications,
-    CertificationCreate,
-    CertificationRead,
-    CertificationUpdate,
-    CertificateUser,
-    CertificateUserRead,
-)
+from sqlmodel import func, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 from src.db.courses.activities import Activity, ActivityTypeEnum
 from src.db.courses.assignments import (
     Assignment,
@@ -21,13 +13,21 @@ from src.db.courses.assignments import (
     AssignmentUserSubmission,
     AssignmentUserSubmissionStatus,
 )
-from src.db.courses.courses import Course
+from src.db.courses.certifications import (
+    CertificateUser,
+    CertificateUserRead,
+    CertificationCreate,
+    CertificationRead,
+    Certifications,
+    CertificationUpdate,
+)
 from src.db.courses.chapter_activities import ChapterActivity
+from src.db.courses.courses import Course
 from src.db.trail_steps import TrailStep
-from src.db.users import PublicUser, AnonymousUser
-from src.security.rbac import check_resource_access, AccessAction
-from src.services.analytics.analytics import track
+from src.db.users import AnonymousUser, PublicUser
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.analytics import events as analytics_events
+from src.services.analytics.analytics import track
 from src.services.webhooks.dispatch import dispatch_webhooks
 
 logger = logging.getLogger(__name__)
@@ -64,8 +64,8 @@ async def create_certification(
         course_id=certification_object.course_id,
         config=certification_object.config or {},
         certification_uuid=str(f"certification_{uuid4()}"),
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
     )
 
     # Insert certification in DB
@@ -114,7 +114,7 @@ async def get_certifications_by_course(
     course_uuid: str,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[CertificationRead]:
+) -> list[CertificationRead]:
     """Get all certifications for a course"""
     
     # Get course for RBAC check
@@ -174,7 +174,7 @@ async def update_certification(
             setattr(certification, var, value)
 
     # Update the update_date
-    certification.update_date = str(datetime.now())
+    certification.update_date = str(datetime.now(UTC).astimezone().replace(tzinfo=None))
 
     db_session.add(certification)
     await db_session.commit()
@@ -279,9 +279,9 @@ async def create_certificate_user(
         )
 
     # Generate readable certificate user UUID
-    current_year = datetime.now().year
-    current_month = datetime.now().month
-    current_day = datetime.now().day
+    current_year = datetime.now(UTC).astimezone().replace(tzinfo=None).year
+    current_month = datetime.now(UTC).astimezone().replace(tzinfo=None).month
+    current_day = datetime.now(UTC).astimezone().replace(tzinfo=None).day
     
     # Get user to extract user_uuid
     from src.db.users import User
@@ -311,8 +311,8 @@ async def create_certificate_user(
         user_id=user_id,
         certification_id=certification_id,
         user_certification_uuid=user_certification_uuid,
-        created_at=str(datetime.now()),
-        updated_at=str(datetime.now()),
+        created_at=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        updated_at=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
     )
 
     db_session.add(certificate_user)
@@ -351,7 +351,7 @@ async def create_certificate_user(
                     },
                 },
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - telemetry is intentionally best-effort after issuance
         logger.warning("Certificate tracking failed (non-critical): %s", e)
 
     return CertificateUserRead(**certificate_user.model_dump())
@@ -362,7 +362,7 @@ async def get_user_certificates_for_course(
     course_uuid: str,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[dict]:
+) -> list[dict]:
     """Get all certificates for a user in a specific course with certification details"""
     
     # Check if course exists
@@ -583,7 +583,7 @@ async def check_course_completion_and_create_certificate(
                     # Certificate already exists — course was completed before
                     return False
                 else:
-                    raise e
+                    raise
         
     return False
 
@@ -647,7 +647,7 @@ async def get_all_user_certificates(
     request: Request,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[dict]:
+) -> list[dict]:
     """Get all certificates for the current user with complete linked information"""
     
     # Get all certificate users for this user
