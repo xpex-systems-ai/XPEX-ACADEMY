@@ -1,26 +1,33 @@
 import logging
 import secrets
-from typing import List
+from datetime import UTC, datetime
 from uuid import uuid4
-from datetime import datetime
-from sqlmodel import select, func
-from sqlmodel.ext.asyncio.session import AsyncSession
+
 from fastapi import HTTPException, Request
+from sqlmodel import func, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from src.db.courses.activities import Activity, ActivityTypeEnum
+from src.db.courses.assignments import (
+    Assignment,
+    AssignmentTask,
+    AssignmentUserSubmission,
+    AssignmentUserSubmissionStatus,
+)
 from src.db.courses.certifications import (
-    Certifications,
-    CertificationCreate,
-    CertificationRead,
-    CertificationUpdate,
     CertificateUser,
     CertificateUserRead,
+    CertificationCreate,
+    CertificationRead,
+    Certifications,
+    CertificationUpdate,
 )
-from src.db.courses.courses import Course
 from src.db.courses.chapter_activities import ChapterActivity
+from src.db.courses.courses import Course
 from src.db.trail_steps import TrailStep
-from src.db.users import PublicUser, AnonymousUser
-from src.security.rbac import check_resource_access, AccessAction
-from src.services.analytics.analytics import track
+from src.db.users import AnonymousUser, PublicUser
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.analytics import events as analytics_events
+from src.services.analytics.analytics import track
 from src.services.webhooks.dispatch import dispatch_webhooks
 
 logger = logging.getLogger(__name__)
@@ -57,8 +64,8 @@ async def create_certification(
         course_id=certification_object.course_id,
         config=certification_object.config or {},
         certification_uuid=str(f"certification_{uuid4()}"),
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
     )
 
     # Insert certification in DB
@@ -107,7 +114,7 @@ async def get_certifications_by_course(
     course_uuid: str,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[CertificationRead]:
+) -> list[CertificationRead]:
     """Get all certifications for a course"""
     
     # Get course for RBAC check
@@ -167,7 +174,7 @@ async def update_certification(
             setattr(certification, var, value)
 
     # Update the update_date
-    certification.update_date = str(datetime.now())
+    certification.update_date = str(datetime.now(UTC).astimezone().replace(tzinfo=None))
 
     db_session.add(certification)
     await db_session.commit()
@@ -272,9 +279,9 @@ async def create_certificate_user(
         )
 
     # Generate readable certificate user UUID
-    current_year = datetime.now().year
-    current_month = datetime.now().month
-    current_day = datetime.now().day
+    current_year = datetime.now(UTC).astimezone().replace(tzinfo=None).year
+    current_month = datetime.now(UTC).astimezone().replace(tzinfo=None).month
+    current_day = datetime.now(UTC).astimezone().replace(tzinfo=None).day
     
     # Get user to extract user_uuid
     from src.db.users import User
@@ -304,8 +311,8 @@ async def create_certificate_user(
         user_id=user_id,
         certification_id=certification_id,
         user_certification_uuid=user_certification_uuid,
-        created_at=str(datetime.now()),
-        updated_at=str(datetime.now()),
+        created_at=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        updated_at=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
     )
 
     db_session.add(certificate_user)
@@ -344,7 +351,7 @@ async def create_certificate_user(
                     },
                 },
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - telemetry is intentionally best-effort after issuance
         logger.warning("Certificate tracking failed (non-critical): %s", e)
 
     return CertificateUserRead(**certificate_user.model_dump())
@@ -355,7 +362,7 @@ async def get_user_certificates_for_course(
     course_uuid: str,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[dict]:
+) -> list[dict]:
     """Get all certificates for a user in a specific course with certification details"""
     
     # Check if course exists
@@ -443,6 +450,115 @@ async def is_course_fully_completed(
     return completed_activities >= total_activities
 
 
+async def _required_assessments_passed(
+    user_id: int, course_id: int, db_session: AsyncSession
+) -> bool:
+    """Require a finalized passing grade for each published assessment in the course.
+
+    Trail steps alone are not proof of passing. Fail closed for a published
+    assignment activity with no unique published assessment, no graded
+    submission for this learner, or no positive grading capacity.
+    """
+    # Local import avoids the existing assignment -> certification dependency.
+    from src.services.courses.activities.assignments import compute_assignment_grade
+
+    course_org_id = (await db_session.execute(
+        select(Course.org_id).where(Course.id == course_id)
+    )).scalar_one_or_none()
+    if course_org_id is None:
+        return False
+
+    activities = (await db_session.execute(
+        select(Activity.id, Activity.course_id, Activity.org_id, ChapterActivity.org_id)
+        .join(ChapterActivity, ChapterActivity.activity_id == Activity.id)
+        .where(
+            ChapterActivity.course_id == course_id,
+            Activity.published == True,
+            Activity.activity_type == ActivityTypeEnum.TYPE_ASSIGNMENT,
+        )
+    )).all()
+    if any(
+        activity_course != course_id or activity_org != course_org_id or link_org != course_org_id
+        for _, activity_course, activity_org, link_org in activities
+    ):
+        return False
+    activity_ids = {activity_id for activity_id, _, _, _ in activities}
+    if not activity_ids:
+        return True
+
+    assignments = (await db_session.execute(
+        select(Assignment).where(
+            Assignment.course_id == course_id,
+            Assignment.org_id == course_org_id,
+            Assignment.activity_id.in_(activity_ids),
+            Assignment.published == True,
+        )
+    )).scalars().all()
+    if (
+        len(assignments) != len(activity_ids)
+        or {assignment.activity_id for assignment in assignments} != activity_ids
+    ):
+        return False
+
+    for assignment in assignments:
+        submissions = (await db_session.execute(
+            select(AssignmentUserSubmission).where(
+                AssignmentUserSubmission.assignment_id == assignment.id,
+                AssignmentUserSubmission.user_id == user_id,
+            )
+        )).scalars().all()
+        if len(submissions) != 1:
+            return False
+        submission = submissions[0]
+        if submission.submission_status != AssignmentUserSubmissionStatus.GRADED:
+            return False
+
+        max_grade = (await db_session.execute(
+            select(func.coalesce(func.sum(AssignmentTask.max_grade_value), 0)).where(
+                AssignmentTask.assignment_id == assignment.id,
+                AssignmentTask.course_id == course_id,
+                AssignmentTask.org_id == assignment.org_id,
+                AssignmentTask.activity_id == assignment.activity_id,
+            )
+        )).scalar_one()
+        if max_grade <= 0:
+            return False
+        result = compute_assignment_grade(
+            submission.grade,
+            max_grade,
+            assignment.grading_type,
+            passing_score=assignment.passing_score,
+        )
+        if not result["passed"]:
+            return False
+
+    return True
+
+
+async def revoke_ineligible_course_certificates(
+    user_id: int, course_id: int, db_session: AsyncSession
+) -> int:
+    """Remove only this learner's certificate links if assessment eligibility changed.
+
+    The grading caller must flush its pending changes first and commit the
+    revocation in the same transaction as the grade/status mutation. This
+    protects a previously issued certificate from a failed or pending regrade.
+    """
+    links = (await db_session.execute(
+        select(CertificateUser)
+        .join(Certifications, Certifications.id == CertificateUser.certification_id)
+        .where(
+            CertificateUser.user_id == user_id,
+            Certifications.course_id == course_id,
+        )
+    )).scalars().all()
+    if not links or await _required_assessments_passed(user_id, course_id, db_session):
+        return 0
+    for link in links:
+        await db_session.delete(link)
+    return len(links)
+
+
 async def check_course_completion_and_create_certificate(
     request: Request,
     user_id: int,
@@ -450,7 +566,7 @@ async def check_course_completion_and_create_certificate(
     db_session: AsyncSession,
 ) -> bool:
     """
-    Check if all activities in a course are completed and create certificate if so.
+    Issue a certificate only when every activity is complete and each required assessment is passed.
 
     NOTE: Returns True only when this call *creates a new certificate row*.
     That is False for courses without a certification even when the course is
@@ -491,6 +607,8 @@ async def check_course_completion_and_create_certificate(
         certification = (await db_session.execute(statement)).scalars().first()
         
         if certification and certification.id:
+            if not await _required_assessments_passed(user_id, course_id, db_session):
+                return False
             # SECURITY: Create certificate user link (system operation, no RBAC needed here)
             # This is called from mark_activity_as_done_for_user which already has proper RBAC checks
             try:
@@ -501,7 +619,7 @@ async def check_course_completion_and_create_certificate(
                     # Certificate already exists — course was completed before
                     return False
                 else:
-                    raise e
+                    raise
         
     return False
 
@@ -565,7 +683,7 @@ async def get_all_user_certificates(
     request: Request,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-) -> List[dict]:
+) -> list[dict]:
     """Get all certificates for the current user with complete linked information"""
     
     # Get all certificate users for this user
@@ -630,3 +748,4 @@ async def get_all_user_certificates(
         })
 
     return result
+
