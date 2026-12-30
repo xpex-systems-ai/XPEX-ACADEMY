@@ -55,4 +55,4 @@ jobs:
           echo "$CHANGED" | xargs bun run lint:strict --no-error-on-unmatched-pattern
       - name: XPeX V6-003 Polo + student sandbox contract gate
         working-directory: ./apps/web
-        run: bun test tests/xpex-v6-003-kelle-branding.test.mjs
+        run: bun test tests/xpex-v6-003-kelle-branding.test.mjs tests/xpex-central-academy-lab.contract.test.mjs
