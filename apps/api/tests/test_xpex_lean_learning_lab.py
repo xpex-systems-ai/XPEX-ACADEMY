@@ -13,7 +13,7 @@ def _run_shell_profile(lean, **overrides):
     guard = "# The opt-in lab profile" + guard
     start = SCRIPT.split("# Start services.", 1)[1].split("# Check if the services", 1)[0]
     env = {**os.environ, "XPEX_LAB_LEAN_RUNTIME": lean, "WEB_PORT": "8000", **overrides}
-    return subprocess.run(["sh", "-c", 'pm2() { echo "$*"; }\n' + guard + "\n" + start], env=env, capture_output=True, text=True)
+    return subprocess.run(["sh", "-c", 'pm2() { echo "$*"; }\n' + guard + "\n" + start], env=env, capture_output=True, text=True, check=False)
 
 
 def test_default_retains_full_runtime():
