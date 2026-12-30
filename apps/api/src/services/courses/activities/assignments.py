@@ -54,6 +54,7 @@ from src.services.courses.activities.uploads.tasks_ref_files import (
 )
 from src.services.courses.certifications import (
     check_course_completion_and_create_certificate,
+    revoke_ineligible_course_certificates,
 )
 from src.services.trail.trail import check_trail_presence
 from src.services.webhooks.dispatch import dispatch_webhooks
@@ -2454,6 +2455,12 @@ async def update_assignment_submission(
     if is_instructor:
         # Instructors/admins can update any submission (e.g., for grading)
         await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
+        # Identity remains scoped to the original, authorized submission.
+        if (
+            assignment_user_submission_object.assignment_id != assignment.id
+            or assignment_user_submission_object.user_id not in (None, user_id)
+        ):
+            raise HTTPException(status_code=400, detail="Submission identity cannot be changed")
     else:
         # Regular users need READ access and can only update their own submissions
         await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
@@ -2466,6 +2473,11 @@ async def update_assignment_submission(
             if hasattr(assignment_user_submission_object, protected_field):
                 setattr(assignment_user_submission_object, protected_field, None)
 
+    needs_certificate_recheck = is_instructor and (
+        assignment_user_submission_object.grade is not None
+        or assignment_user_submission_object.submission_status is not None
+    )
+
     # Update only the fields that were passed in
     for var, value in vars(assignment_user_submission_object).items():
         if value is not None:
@@ -2474,8 +2486,13 @@ async def update_assignment_submission(
 
     # Insert Assignment User Submission in DB
     db_session.add(assignment_user_submission)
+    if needs_certificate_recheck and course.id is not None:
+        await db_session.flush()
+        await revoke_ineligible_course_certificates(user_id, course.id, db_session)
     await db_session.commit()
     await db_session.refresh(assignment_user_submission)
+    if needs_certificate_recheck and course.id is not None:
+        await check_course_completion_and_create_certificate(request, user_id, course.id, db_session)
 
     # return assignment user submission read
     return AssignmentUserSubmissionRead.model_validate(assignment_user_submission)
@@ -2828,6 +2845,9 @@ async def _apply_grade_and_finalize(
     assignment_user_submission.grade = computed["grade"]
     assignment_user_submission.submission_status = AssignmentUserSubmissionStatus.GRADED
     db_session.add(assignment_user_submission)
+    if course.id is not None:
+        await db_session.flush()
+        await revoke_ineligible_course_certificates(user_id, course.id, db_session)
     await db_session.commit()
     await db_session.refresh(assignment_user_submission)
 
@@ -2907,6 +2927,9 @@ async def grade_assignment_submission(
         overall_feedback=overall_feedback,
         auto_graded=False,
     )
+
+    if computed["passed"] and course.id is not None:
+        await check_course_completion_and_create_certificate(request, user_id, course.id, db_session)
 
     return {
         "message": f"Assignment User Submission graded: {computed['display_grade']}",
@@ -3112,3 +3135,4 @@ async def get_assignments_from_course(
 
     # return assignments read
     return [AssignmentRead.model_validate(assignment) for assignment in assignments]
+
