@@ -1,5 +1,6 @@
 export type PoloBranding = {
   organization_name: string
+  central_academy?: boolean
   logo?: string
   teacher_photo?: string
   primary_color?: string
