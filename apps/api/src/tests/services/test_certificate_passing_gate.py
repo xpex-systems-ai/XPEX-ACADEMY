@@ -343,3 +343,65 @@ async def test_manual_grading_and_status_updates_reconcile_only_learner_certific
         assert len(await learner_certificates()) == 1
         await assert_other_preserved()
 
+        # Preserve the legacy instructor reassignment contract without carrying
+        # an assessment's passing grade onto a different assessment.
+        with pytest.raises(HTTPException) as exc:
+            await update_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                AssignmentUserSubmissionCreate(assignment_id=999999),
+                admin_user, db,
+            )
+        assert exc.value.status_code == 400
+        assert len(await learner_certificates()) == 1
+        target = Assignment(
+            title="Replacement assessment",
+            description="",
+            due_date="",
+            published=False,
+            grading_type=GradingTypeEnum.PERCENTAGE,
+            passing_score=70,
+            org_id=org.id,
+            course_id=course.id,
+            chapter_id=chapter.id,
+            activity_id=activity.id,
+            assignment_uuid="assignment_replacement_cert_gate",
+        )
+        db.add(target)
+        await db.commit()
+        await db.refresh(target)
+        duplicate_target = AssignmentUserSubmission(
+            assignment_id=target.id,
+            user_id=regular_user.id,
+            grade=0,
+            submission_status=AssignmentUserSubmissionStatus.PENDING,
+            assignmentusersubmission_uuid="assignmentusersubmission_replacement_cert_gate",
+            creation_date="2024-01-01T00:00:00",
+            update_date="2024-01-01T00:00:00",
+        )
+        db.add(duplicate_target)
+        await db.commit()
+        with pytest.raises(HTTPException) as exc:
+            await update_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                AssignmentUserSubmissionCreate(assignment_id=target.id),
+                admin_user, db,
+            )
+        assert exc.value.status_code == 409
+        assert len(await learner_certificates()) == 1
+        await db.delete(duplicate_target)
+        await db.commit()
+        moved = await update_assignment_submission(
+            mock_request, regular_user.id, assignment.assignment_uuid,
+            AssignmentUserSubmissionCreate(
+                assignment_id=target.id, grade=100,
+                submission_status=AssignmentUserSubmissionStatus.GRADED,
+            ),
+            admin_user, db,
+        )
+        assert moved.assignment_id == target.id
+        assert moved.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert moved.grade == 0
+        assert await learner_certificates() == []
+        await assert_other_preserved()
+
+
