@@ -1,0 +1,7 @@
+# XPeX Academy — lean learning lab (opt-in)
+
+Evidence: Render free instance `512 MiB` reported an OOM kill on 2026-12-30, 04:46:19 UTC; measured memory was approximately 447–461 MiB before the attempted controlled learner signup. No learner was created. The temporary invitation was revoked and public registration remains closed.
+
+Set `XPEX_LAB_LEAN_RUNTIME=1` **only on the isolated test deployment**, after review. This prevents startup dependency sync, does not launch collaborative editing, and keeps audiovisual/editorial consumers disabled. Do not use it for production, authoring, collaborative editing or media generation. Concurrent media/editorial startup jobs must be off. PostgreSQL, Redis, authentication, tenancy, assessment, course content, progress, cleanup and catalog reconciliation remain unchanged. The flag defaults off, preserving every existing deployment.
+
+Acceptance: compare memory and peak under login, invite, one synthetic signup, enrollment, read lesson, submit native quiz, logout/login, verify progress and certificate, and confirm no OOM/critical errors. Record actual metric evidence before deciding whether the free runtime is viable. No security knobs or password hashing parameters are lowered. No real learner or additional provider. Revert by setting the flag to 0 and redeploying the reviewed baseline. The free database is temporary, so pilot with real students remains blocked until durable backup/restore and privacy review.
