@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
+from sqlalchemy import text
 from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from src.db.courses.activities import Activity, ActivityTypeEnum
@@ -31,6 +32,24 @@ from src.services.analytics.analytics import track
 from src.services.webhooks.dispatch import dispatch_webhooks
 
 logger = logging.getLogger(__name__)
+
+async def lock_course_learner(
+    user_id: int, course_id: int, db_session: AsyncSession,
+) -> None:
+    """Serialize certificate eligibility and submission mutations for one learner/course.
+
+    PostgreSQL's two-integer transaction-scoped advisory lock is acquired
+    before reading mutable eligibility. Commit/rollback releases it; callers
+    with multiple commits must reacquire before their next mutation.
+    SQLite tests use their single-writer fixture; do not claim PG concurrency
+    coverage from SQLite.
+    """
+    if db_session.get_bind().dialect.name == "postgresql":
+        await db_session.execute(
+            text("SELECT pg_advisory_xact_lock(CAST(:course_id AS integer), CAST(:user_id AS integer))"),
+            {"course_id": course_id, "user_id": user_id},
+        )
+
 
 
 ####################################################
@@ -264,6 +283,8 @@ async def create_certificate_user(
 
         # Require course ownership or instructor role for creating certificates
         await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.CREATE)
+
+    await lock_course_learner(user_id, certification.course_id, db_session)
 
     # Check if certificate user already exists
     statement = select(CertificateUser).where(
@@ -505,7 +526,7 @@ async def _required_assessments_passed(
             select(AssignmentUserSubmission).where(
                 AssignmentUserSubmission.assignment_id == assignment.id,
                 AssignmentUserSubmission.user_id == user_id,
-            )
+            ).execution_options(populate_existing=True)
         )).scalars().all()
         if len(submissions) != 1:
             return False
@@ -533,6 +554,24 @@ async def _required_assessments_passed(
             return False
 
     return True
+
+
+async def revoke_all_course_certificates(
+    user_id: int, course_id: int, db_session: AsyncSession,
+) -> int:
+    """Revoke all links for one learner/course, including historical duplicates."""
+    await lock_course_learner(user_id, course_id, db_session)
+    links = (await db_session.execute(
+        select(CertificateUser)
+        .join(Certifications, Certifications.id == CertificateUser.certification_id)
+        .where(
+            CertificateUser.user_id == user_id,
+            Certifications.course_id == course_id,
+        )
+    )).scalars().all()
+    for link in links:
+        await db_session.delete(link)
+    return len(links)
 
 
 async def revoke_ineligible_course_certificates(
@@ -580,6 +619,8 @@ async def check_course_completion_and_create_certificate(
     - The function is called from mark_activity_as_done_for_user which already has RBAC checks
     """
     
+    await lock_course_learner(user_id, course_id, db_session)
+
     total_activities = (await db_session.execute(
         select(func.count(ChapterActivity.id)).where(ChapterActivity.course_id == course_id)
     )).scalar_one()

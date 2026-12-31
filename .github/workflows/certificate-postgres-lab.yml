@@ -1,0 +1,43 @@
+name: Certificate PostgreSQL Lab
+permissions:
+  contents: read
+on:
+  pull_request:
+    paths:
+      - "apps/api/src/services/courses/**"
+      - "apps/api/src/tests/services/test_certificate_concurrency_pg.py"
+      - ".github/workflows/certificate-postgres-lab.yml"
+jobs:
+  concurrency:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lab
+          POSTGRES_PASSWORD: lab-test-only
+          POSTGRES_DB: xpex_certificate_lab
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lab -d xpex_certificate_lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v8.2.0
+      - name: Install frozen dependencies
+        working-directory: apps/api
+        run: |
+          uv sync --frozen
+          uv pip install --python .venv/bin/python huggingface-hub==1.32.0 edge-tts==7.2.7 pillow==11.3.0
+      - name: Run PostgreSQL-only certificate regressions
+        working-directory: apps/api
+        env:
+          TESTING: "true"
+          XPEX_TEST_POSTGRES_DSN: postgresql+asyncpg://lab:lab-test-only@127.0.0.1:5432/xpex_certificate_lab
+        run: uv run --no-sync pytest src/tests/services/test_certificate_concurrency_pg.py -v --tb=short
