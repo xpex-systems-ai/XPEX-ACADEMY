@@ -48,6 +48,9 @@ server {
     location = /__xpex_lab_verify {
         internal;
         auth_request off;
+        # Nginx auth_request inherits the original Content-Length. Permit the
+        # pinned ZIP size in this internal subrequest; NEVER forward its body.
+        client_max_body_size 11m;
         proxy_pass http://127.0.0.1:9444;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
