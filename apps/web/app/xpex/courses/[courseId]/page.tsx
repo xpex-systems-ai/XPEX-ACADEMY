@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { XpexAuthenticatedShell } from '@components/Xpex/XpexAuthenticatedShell'
 import { XpexStudentDenied } from '@components/Xpex/XpexStudentStates'
 import { getAuthorizedStudentLearning } from '@/lib/xpex/student'
+import { NativeModuleJourney } from '@components/Xpex/NativeModuleJourney'
 
 const activityTypeLabel: Record<string, string> = {
   TYPE_VIDEO: 'Vídeo',
@@ -21,11 +22,12 @@ export default async function CoursePage({ params }: { params: Promise<{ courseI
   const completed = course.completed_lessons ?? 0
   const total = course.total_lessons || course.activities.length || 1
   const progress = Math.min(100, Math.round((completed / total) * 100))
-  const modules = course.activities.reduce<Array<{ name: string; activities: typeof course.activities }>>((groups, activity) => {
+  const modules = course.activities.reduce<Array<{ chapter: string; name: string; activities: typeof course.activities }>>((groups, activity) => {
     const name = activity.chapter_name || 'Conteúdo do curso'
-    const existing = groups.find(group => group.name === name)
+    const chapter = activity.chapter_uuid || name
+    const existing = groups.find(group => group.chapter === chapter)
     if (existing) existing.activities.push(activity)
-    else groups.push({ name, activities: [activity] })
+    else groups.push({ chapter, name, activities: [activity] })
     return groups
   }, [])
 
@@ -58,8 +60,9 @@ export default async function CoursePage({ params }: { params: Promise<{ courseI
         <section className="mt-8" aria-labelledby="course-content-heading">
           <div className="mb-4 flex items-end justify-between gap-4"><div><p className="xpex-label">Experiência de aprendizagem</p><h2 id="course-content-heading" className="text-2xl font-black md:text-3xl">Conteúdo do curso</h2></div><span className="text-sm text-slate-400">{course.activities.length} itens</span></div>
           {modules.length === 0 ? <div className="xpex-empty" role="status"><h3>Nenhuma aula disponível</h3><p>Este curso ainda não possui atividades publicadas para sua matrícula.</p></div> : <div className="space-y-5">
-            {modules.map((module, moduleIndex) => <section key={module.name} className="rounded-2xl border border-white/10 bg-white/[0.02] p-3 md:p-5" aria-labelledby={`module-${moduleIndex}`}>
+            {modules.map((module, moduleIndex) => <section key={module.chapter} className="rounded-2xl border border-white/10 bg-white/[0.02] p-3 md:p-5" aria-labelledby={`module-${moduleIndex}`}>
               <div className="mb-3 flex items-center justify-between gap-3 px-1"><div><p className="xpex-label">Módulo {String(moduleIndex + 1).padStart(2, '0')}</p><h3 id={`module-${moduleIndex}`} className="mt-1 text-lg font-black text-white md:text-xl">{module.name}</h3></div><span className="text-xs text-slate-500">{module.activities.length} {module.activities.length === 1 ? 'aula' : 'aulas'}</span></div>
+              <NativeModuleJourney courseId={courseId} activities={module.activities} />
               <div className="space-y-2">{module.activities.map(activity => {
               const index = course.activities.findIndex(item => item.activity_uuid === activity.activity_uuid)
               const href = `/xpex/courses/${courseId}/learn/${activity.activity_uuid.replace('activity_', '')}`

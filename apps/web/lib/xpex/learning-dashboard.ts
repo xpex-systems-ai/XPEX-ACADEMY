@@ -23,6 +23,7 @@ export type XpexLearningActivity = {
   activity_sub_type: string | null
   chapter_uuid: string
   chapter_name: string
+  journey_role?: string | null
   complete: boolean
 }
 

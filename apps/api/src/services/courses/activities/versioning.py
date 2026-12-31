@@ -1,17 +1,21 @@
+from datetime import UTC, datetime
+
+from fastapi import HTTPException, Request
+from sqlalchemy import desc
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlalchemy import desc
 from src.db.courses.activities import Activity
-from src.db.courses.activity_versions import ActivityVersion, ActivityVersionRead, ActivityStateRead
+from src.db.courses.activity_versions import (
+    ActivityStateRead,
+    ActivityVersion,
+    ActivityVersionRead,
+)
 from src.db.courses.courses import Course
-from src.db.users import User, PublicUser, AnonymousUser
-from fastapi import HTTPException, Request
-from datetime import datetime, timezone
-from typing import List, Optional
-
-from src.security.rbac import check_resource_access, AccessAction
+from src.db.users import AnonymousUser, PublicUser, User
 from src.security.features_utils.usage import check_feature_access
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.webhooks.dispatch import dispatch_webhooks
+from src.services.xpex.module_journey import require_journey_access
 
 # Maximum number of versions to keep per activity
 # Change this constant to adjust how many saves are stored
@@ -20,7 +24,7 @@ MAX_ACTIVITY_VERSIONS = 20
 
 async def create_activity_version(
     activity: Activity,
-    user_id: Optional[int],
+    user_id: int | None,
     db_session: AsyncSession,
 ) -> ActivityVersion:
     """
@@ -34,7 +38,7 @@ async def create_activity_version(
         version_number=activity.current_version,
         content=activity.content,
         created_by_id=user_id,
-        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        created_at=datetime.now(UTC).replace(tzinfo=None),
     )
 
     db_session.add(version)
@@ -87,7 +91,7 @@ async def get_activity_versions(
     db_session: AsyncSession,
     limit: int = 20,
     offset: int = 0,
-) -> List[ActivityVersionRead]:
+) -> list[ActivityVersionRead]:
     """
     Gets the version history for an activity.
     Returns versions in descending order (newest first).
@@ -116,6 +120,7 @@ async def get_activity_versions(
         )
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+    await require_journey_access(activity, course, current_user, db_session)
 
     # Get versions with user info
     statement = (
@@ -180,6 +185,7 @@ async def get_activity_version(
         )
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+    await require_journey_access(activity, course, current_user, db_session)
 
     # Get specific version with user info
     statement = (
@@ -253,6 +259,7 @@ async def get_activity_state(
         )
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+    await require_journey_access(activity, course, current_user, db_session)
 
     return ActivityStateRead(
         activity_uuid=activity.activity_uuid,
@@ -322,7 +329,7 @@ async def restore_activity_version(
     # Restore content and update metadata
     activity.content = version.content
     activity.current_version = activity.current_version + 1
-    activity.update_date = str(datetime.now())
+    activity.update_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
     activity.last_modified_by_id = user_id
 
     # Mark content as modified

@@ -222,3 +222,47 @@ test('complete synthetic Course 001 through real browser and verify the certific
     await expect(page.getByRole('heading',{name:'Reprovado',exact:true})).toBeVisible()
   }
 })
+
+// Synthetic UI contract only: no private video, assessment bank, or assets in Git.
+test('guided module opens nine authorized native activities and persists actual study progress', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const s = await setupScenario('guided-m01', {
+    courseName: 'XPeX guided M01 LAB', assignmentTitle: 'Synthetic legacy assessment',
+    autoGrading: true, tasks:[{title:'Synthetic question', assignment_type:'SHORT_ANSWER',contents:TaskContents.shortAnswer(['4'],'exact')}],
+  })
+  await req('PUT','/courses/'+s.seeded.courseUuid,s.adminToken,{public:false})
+  const chapter=await req('POST','/chapters/',s.adminToken,{name:'M01 guided synthetic LAB',description:'No real course material',org_id:s.org.id,course_id:s.seeded.courseId})
+  const roles=['diagnostico','aula','apostila','mapa','flashcards','laboratorio','quiz','avaliacao','projeto']
+  const ids: Record<string,string>={}
+  for(const role of roles){
+    const type=role==='aula'?'TYPE_VIDEO':role==='apostila'?'TYPE_DOCUMENT':['avaliacao','projeto'].includes(role)?'TYPE_ASSIGNMENT':'TYPE_DYNAMIC'
+    const sub=role==='aula'?'SUBTYPE_VIDEO_HOSTED':role==='apostila'?'SUBTYPE_DOCUMENT_PDF':['avaliacao','projeto'].includes(role)?'SUBTYPE_ASSIGNMENT_ANY':'SUBTYPE_DYNAMIC_PAGE'
+    const created=await req('POST','/activities/?coursechapter_id='+chapter.id+'&org_id='+s.org.id,s.adminToken,{
+      name:'Synthetic '+role,activity_type:type,activity_sub_type:sub,chapter_id:chapter.id,published:true,lock_type:'authenticated',
+      extra_metadata:{xpex_journey:{schema:'xpex.module-journey.v1',role}},
+      content:role==='mapa'?{type:'doc',content:[],xpex_practice:{schema:'xpex.practice.v1',kind:'mapa',items:[{label:'Synthetic concept',detail:'Synthetic study text',example:'Synthetic example'}]}}:{type:'doc',content:[]},
+    })
+    ids[role]=created.activity_uuid
+  }
+  await req('POST','/xpex/launch/students/enroll',s.adminToken,{organization_slug:ORG_SLUG,email:s.student.email,course_uuid:s.seeded.courseUuid})
+  await page.goto(BASE_URL+'/xpex/courses/'+s.bareCourseUuid)
+  const journey=page.getByRole('region',{name:'Jornada guiada do módulo'})
+  await expect(journey).toBeVisible({timeout:30000})
+  await expect(journey.getByText('0/9 marcos · 0%',{exact:true})).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('guided-journey-native.png')})
+  await journey.getByRole('link',{name:'Mapa mental',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Synthetic mapa'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Marcar como concluída'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Synthetic concept'}).click()
+  await expect(page.getByText('Synthetic study text')).toBeVisible()
+  await page.getByRole('button',{name:'Marcar como concluída'}).click()
+  await expect(page.getByText('Progresso salvo · aula concluída')).toBeVisible()
+  await page.getByRole('link',{name:'Voltar à página do curso'}).click()
+  await expect(journey.getByText('1/9 marcos · 11%',{exact:true})).toBeVisible()
+  const studentToken=await login(s.student.email,s.student.password)
+  const dash=await req('GET','/xpex/learning-dashboard?organization_slug='+ORG_SLUG,studentToken)
+  const course=dash.courses.find((c:any)=>c.course_id===s.seeded.courseUuid)
+  expect(course.activities.find((a:any)=>a.activity_uuid===ids.mapa).complete).toBe(true)
+  expect(course.activities.filter((a:any)=>a.journey_role).length).toBe(9)
+  await page.screenshot({path:testInfo.outputPath('guided-progress-native.png')})
+})

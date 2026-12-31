@@ -20,15 +20,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
 from src.core.events.database import get_db_session
 from src.db.courses.courses import Course
 from src.db.podcasts.podcasts import Podcast
-from src.db.users import AnonymousUser, PublicUser, APITokenUser
 from src.db.user_organizations import UserOrganization
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
 from src.security.auth import get_current_user
 
 router = APIRouter()
+_AUTH_DEP = Depends(get_current_user)
+_DB_DEP = Depends(get_db_session)
 
 CONTENT_DIR = Path("content")
 
@@ -84,6 +85,8 @@ async def _check_content_access(
         )).scalars().first()
         if not course:
             raise HTTPException(status_code=403, detail="Access denied")
+        from src.services.xpex.module_journey import require_journey_file_access
+        await require_journey_file_access(parts, course, current_user, db_session)
         if course.public:
             return  # Public course — allow anonymous
         if isinstance(current_user, AnonymousUser):
@@ -140,7 +143,7 @@ async def _check_content_access(
     # Library media content: enforce the media's (folder-aware) access. Closes
     # the legacy hole where orgs/{}/media/... fell through to the public branch.
     if len(parts) >= 4 and parts[0] == 'orgs' and parts[2] == 'media':
-        from src.security.rbac import check_resource_access, AccessAction
+        from src.security.rbac import AccessAction, check_resource_access
         media_uuid = parts[3]  # legacy keys embed media_uuid as the directory
         if media_uuid.startswith('media_'):
             await check_resource_access(
@@ -208,8 +211,8 @@ _MIME_TYPES = {
 async def serve_local_content(
     request: Request,
     file_path: str,
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Serve content files from local filesystem with access control.
@@ -241,7 +244,7 @@ async def serve_local_content(
         path=str(resolved),
         media_type=media_type,
         headers={
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -262,8 +265,8 @@ async def serve_local_content(
 async def head_local_content(
     request: Request,
     file_path: str,
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """HEAD request for content files — returns metadata without body."""
     resolved = _validate_content_path(file_path)
@@ -290,7 +293,7 @@ async def head_local_content(
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Type": media_type,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )

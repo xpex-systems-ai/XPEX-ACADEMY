@@ -19,6 +19,7 @@ from src.services.courses.locks import (
     is_locked_for_user,
     is_org_admin,
 )
+from src.services.xpex.module_journey import journey_role
 
 
 def progress_percent(completed: int, total: int) -> int | None:
@@ -130,6 +131,7 @@ async def get_student_dashboard(
                 Chapter.chapter_uuid,
                 Chapter.name,
                 Chapter.lock_type,
+                Activity.extra_metadata,
             )
             .join(Activity, Activity.id == ChapterActivity.activity_id)
             .join(Chapter, Chapter.id == ChapterActivity.chapter_id)
@@ -177,6 +179,7 @@ async def get_student_dashboard(
         chapter_uuid,
         chapter_name,
         chapter_lock_type,
+        activity_extra_metadata,
     ) in ordered_scope:
         chapter_locked = await is_locked_for_user(
             chapter_lock_type,
@@ -209,6 +212,7 @@ async def get_student_dashboard(
             "activity_sub_type": _activity_sub_type_value(activity_sub_type),
             "chapter_uuid": chapter_uuid,
             "chapter_name": chapter_name,
+            "journey_role": journey_role(activity_extra_metadata, activity_type, activity_sub_type),
         })
 
     # TrailStep is the persisted learning activity record. Read rows once so course

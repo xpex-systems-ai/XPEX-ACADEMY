@@ -7,6 +7,10 @@ import type { XpexLearningActivity } from '@/lib/xpex/learning-dashboard'
 import { getXpexModuleGuide } from '@/lib/xpex/module-guides'
 import { GXModuleGuide } from '@components/Xpex/GXModuleGuide'
 import { GXMotionLesson } from '@components/Xpex/GXMotionLesson'
+import { JourneyPractice } from '@components/Xpex/JourneyPractice'
+import { JourneyMentor } from '@components/Xpex/JourneyMentor'
+import { isJourneyRole } from '@/lib/xpex/module-journey'
+import { readPracticeContent, readVideoChapters } from '@/lib/xpex/journey-content'
 import { completeXpexActivity } from './actions'
 import { resolveCompletionNavigation } from './navigation'
 
@@ -34,13 +38,21 @@ function ActivityRenderer({ activity, courseUuid, orgUuid, orgSlug }: { activity
 
 export function Player({ courseId, courseUuid, orgUuid, orgSlug, activity, activityMeta, previous, next, lessonNumber, totalLessons, completedLessons, progressPercent }: { courseId: string; courseUuid: string; orgUuid: string; orgSlug: string; activity: PlayerActivity; activityMeta: XpexLearningActivity; previous?: XpexLearningActivity; next?: XpexLearningActivity; lessonNumber: number; totalLessons: number; completedLessons: number; progressPercent: number | null }) {
   const [pending, startTransition] = useTransition()
+  const [practiceReady,setPracticeReady] = useState(false)
+  const [chapterIndex,setChapterIndex] = useState(-1)
   const [saved, setSaved] = useState(activityMeta.complete)
   const [completionError, setCompletionError] = useState<string | null>(null)
   const [completedNextHref, setCompletedNextHref] = useState<string | null | undefined>(undefined)
   const router = useRouter()
   const path = (item: XpexLearningActivity) => `/xpex/courses/${courseId}/learn/${item.activity_uuid.replace('activity_', '')}`
-  const canComplete = activity.content?.paid_access !== false && activity.activity_type !== 'TYPE_ASSIGNMENT' && ['TYPE_VIDEO', 'TYPE_DOCUMENT', 'TYPE_DYNAMIC'].includes(activity.activity_type)
-  const guide = getXpexModuleGuide(activityMeta.chapter_name, activity.name)
+  const role=isJourneyRole(activityMeta.journey_role)?activityMeta.journey_role:undefined
+  const taggedPractice=!!role&&activity.activity_type==='TYPE_DYNAMIC'
+  const practice=taggedPractice?readPracticeContent(role,activity.content.xpex_practice):null
+  const chapters=role==='aula'?readVideoChapters(activity.content.xpex_chapters):[]
+  const selected=chapterIndex>=0?chapters[chapterIndex]:null
+  const playerActivity=selected?{...activity,details:{...activity.details,startTime:selected.start,endTime:selected.end,autoplay:false}}:activity
+  const canComplete = activity.content?.paid_access !== false && activity.activity_type !== 'TYPE_ASSIGNMENT' && ['TYPE_VIDEO', 'TYPE_DOCUMENT', 'TYPE_DYNAMIC'].includes(activity.activity_type) && (!taggedPractice || (!!practice && practiceReady))
+  const guide = role?null:getXpexModuleGuide(activityMeta.chapter_name, activity.name)
   const progress = progressPercent ?? 0
   const completionResolved = completedNextHref !== undefined
   const footerNextHref = resolveCompletionNavigation(next ? path(next) : null, completedNextHref)
@@ -51,7 +63,9 @@ export function Player({ courseId, courseUuid, orgUuid, orgSlug, activity, activ
       <div><small>{activityMeta.chapter_name || 'Conteúdo do curso'} · Aula {lessonNumber} de {totalLessons}</small><h1 id="lesson-title">{activity.name}</h1><p className="mt-1 text-xs uppercase tracking-wider text-slate-500">{activity.activity_type.replace('TYPE_', '')}</p></div>
       <Link href={`/xpex/courses/${courseId}`} aria-label="Voltar à página do curso">Voltar ao curso</Link>
     </header>
-    <div className="xpex-player-stage"><ActivityRenderer activity={activity} courseUuid={courseUuid} orgUuid={orgUuid} orgSlug={orgSlug} /></div>
+    {chapters.length>0&&<div className="my-3 flex flex-wrap gap-2" aria-label="Microaulas da videoaula"><button className="xpex-secondary" aria-pressed={chapterIndex===-1} onClick={()=>setChapterIndex(-1)}>Aula completa</button>{chapters.map((c,i)=><button key={i} className="xpex-secondary" aria-pressed={chapterIndex===i} onClick={()=>setChapterIndex(i)}>{i+1}. {c.title}</button>)}</div>}
+    <div className="xpex-player-stage">{activity.content?.paid_access===false?<ActivityRenderer activity={activity} courseUuid={courseUuid} orgUuid={orgUuid} orgSlug={orgSlug}/>:taggedPractice?(practice?<JourneyPractice data={practice} onReady={()=>setPracticeReady(true)}/>:<div className="xpex-empty" role="alert">Material interativo ainda não homologado.</div>):<ActivityRenderer key={chapterIndex} activity={playerActivity} courseUuid={courseUuid} orgUuid={orgUuid} orgSlug={orgSlug} />}</div>
+    {role&&<JourneyMentor role={role}/>}
     {guide ? <GXMotionLesson guide={guide} /> : null}
     {guide ? <GXModuleGuide guide={guide} /> : null}
     <footer>

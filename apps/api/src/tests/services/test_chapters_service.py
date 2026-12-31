@@ -6,10 +6,22 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 from sqlmodel import select
-
-from src.db.courses.activities import Activity, ActivityLockType, ActivityRead, ActivitySubTypeEnum, ActivityTypeEnum
+from src.db.courses.activities import (
+    Activity,
+    ActivityLockType,
+    ActivityRead,
+    ActivitySubTypeEnum,
+    ActivityTypeEnum,
+)
 from src.db.courses.chapter_activities import ChapterActivity
-from src.db.courses.chapters import Chapter, ChapterCreate, ChapterRead, ChapterUpdate, ChapterUpdateOrder, LockType
+from src.db.courses.chapters import (
+    Chapter,
+    ChapterCreate,
+    ChapterRead,
+    ChapterUpdate,
+    ChapterUpdateOrder,
+    LockType,
+)
 from src.db.courses.course_chapters import CourseChapter
 from src.db.courses.courses import Course
 from src.services.courses.chapters import (
@@ -57,20 +69,19 @@ class TestCreateChapter:
         with patch(
             "src.services.courses.chapters.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await create_chapter(
-                    mock_request,
-                    ChapterCreate(
-                        name="Missing",
-                        description="Missing",
-                        thumbnail_image="",
-                        org_id=1,
-                        course_id=999,
-                    ),
-                    admin_user,
-                    db,
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await create_chapter(
+                mock_request,
+                ChapterCreate(
+                    name="Missing",
+                    description="Missing",
+                    thumbnail_image="",
+                    org_id=1,
+                    course_id=999,
+                ),
+                admin_user,
+                db,
+            )
 
         assert exc_info.value.status_code == 404
         assert "Course not found" in exc_info.value.detail
@@ -148,11 +159,10 @@ class TestUpdateChapter:
         with patch(
             "src.services.courses.chapters.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await update_chapter(
-                    mock_request, ChapterUpdate(name="x"), chapter.id, admin_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await update_chapter(
+                mock_request, ChapterUpdate(name="x"), chapter.id, admin_user, db
+            )
 
         assert exc_info.value.status_code == 404
         assert "Course does not exist" in exc_info.value.detail
@@ -237,9 +247,8 @@ class TestDeleteChapter:
         with patch(
             "src.services.courses.chapters.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await delete_chapter(mock_request, chapter.id, admin_user, db)
+        ), pytest.raises(HTTPException) as exc_info:
+            await delete_chapter(mock_request, chapter.id, admin_user, db)
 
         assert exc_info.value.status_code == 404
         assert "Course not found" in exc_info.value.detail
@@ -346,26 +355,16 @@ class TestCourseChapters:
         )
         assert len(courseless) == 2
 
-        with patch(
-            "src.services.courses.chapters.get_course_chapters",
-            new_callable=AsyncMock,
-            return_value=[
-                SimpleNamespace(
-                    chapter_uuid=chapter.chapter_uuid,
-                    id=chapter.id,
-                    name=chapter.name,
-                    activities=[SimpleNamespace(activity_uuid=activity.activity_uuid)],
-                )
-            ],
-        ):
-            legacy_result = await DEPRECEATED_get_course_chapters(
-                mock_request,
-                course.course_uuid,
-                admin_user,
-                db,
-            )
+        legacy_result = await DEPRECEATED_get_course_chapters(
+            mock_request,
+            course.course_uuid,
+            admin_user,
+            db,
+        )
         assert legacy_result["chapterOrder"][0] == chapter.chapter_uuid
         assert activity.activity_uuid in legacy_result["activities"]
+        assert second_activity.activity_uuid not in legacy_result["activities"]
+        assert legacy_result["chapters"][second_chapter.chapter_uuid]["activityIds"] == []
 
     @pytest.mark.asyncio
     async def test_get_course_chapters_missing_course_raises_404(
@@ -591,11 +590,10 @@ class TestReorderChaptersAndActivities:
         with patch(
             "src.services.courses.chapters.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await reorder_chapters_and_activities(
-                    mock_request, course.course_uuid, payload, admin_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await reorder_chapters_and_activities(
+                mock_request, course.course_uuid, payload, admin_user, db
+            )
 
         assert exc_info.value.status_code == 400
         assert "not part of this course" in exc_info.value.detail
@@ -664,11 +662,10 @@ class TestReorderChaptersAndActivities:
         with patch(
             "src.services.courses.chapters.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await reorder_chapters_and_activities(
-                    mock_request, course.course_uuid, payload, admin_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await reorder_chapters_and_activities(
+                mock_request, course.course_uuid, payload, admin_user, db
+            )
 
         assert exc_info.value.status_code == 400
         assert "not part of this course" in exc_info.value.detail
@@ -756,18 +753,19 @@ class TestApplyLocksToChapters:
     ):
         """Lines 426-428: when the course uuid is in the accessible set,
         course_grants_access=True → activity_locked=False even if activity is restricted."""
-        from datetime import datetime
-        from src.db.usergroups import UserGroup
+        from datetime import UTC, datetime
+
         from src.db.usergroup_resources import UserGroupResource
         from src.db.usergroup_user import UserGroupUser
+        from src.db.usergroups import UserGroup
 
         ug = UserGroup(
             org_id=org.id,
             name="CourseAccessGroup",
             description="",
             usergroup_uuid="ug_course_access",
-            creation_date=str(datetime.now()),
-            update_date=str(datetime.now()),
+            creation_date=str(datetime.now(UTC)),
+            update_date=str(datetime.now(UTC)),
         )
         db.add(ug)
         await db.commit()
@@ -778,8 +776,8 @@ class TestApplyLocksToChapters:
             usergroup_id=ug.id,
             resource_uuid=course.course_uuid,
             org_id=org.id,
-            creation_date=str(datetime.now()),
-            update_date=str(datetime.now()),
+            creation_date=str(datetime.now(UTC)),
+            update_date=str(datetime.now(UTC)),
         )
         db.add(ugr)
         await db.commit()
@@ -788,8 +786,8 @@ class TestApplyLocksToChapters:
             usergroup_id=ug.id,
             user_id=regular_user.id,
             org_id=org.id,
-            creation_date=str(datetime.now()),
-            update_date=str(datetime.now()),
+            creation_date=str(datetime.now(UTC)),
+            update_date=str(datetime.now(UTC)),
         )
         db.add(ugu)
         await db.commit()
@@ -831,12 +829,14 @@ class TestApplyLocksToChapters:
                 return result
             return await original_execute(statement)
 
-        with patch("src.services.courses.chapters.check_resource_access", new_callable=AsyncMock):
-            with patch.object(db, "execute", side_effect=execute_with_slim_dupes):
-                slim_result = await get_course_chapters(
-                    mock_request, course.id, db, admin_user,
-                    with_unpublished_activities=True, slim=True, course=course,
-                )
+        with (
+            patch("src.services.courses.chapters.check_resource_access", new_callable=AsyncMock),
+            patch.object(db, "execute", side_effect=execute_with_slim_dupes),
+        ):
+            slim_result = await get_course_chapters(
+                mock_request, course.id, db, admin_user,
+                with_unpublished_activities=True, slim=True, course=course,
+            )
         assert len(slim_result[0].activities) == 1
 
         # slim=False path → line 351
@@ -851,10 +851,12 @@ class TestApplyLocksToChapters:
                 return result
             return await original_execute(statement)
 
-        with patch("src.services.courses.chapters.check_resource_access", new_callable=AsyncMock):
-            with patch.object(db, "execute", side_effect=execute_with_full_dupes):
-                full_result = await get_course_chapters(
-                    mock_request, course.id, db, admin_user,
-                    with_unpublished_activities=True, slim=False, course=course,
-                )
+        with (
+            patch("src.services.courses.chapters.check_resource_access", new_callable=AsyncMock),
+            patch.object(db, "execute", side_effect=execute_with_full_dupes),
+        ):
+            full_result = await get_course_chapters(
+                mock_request, course.id, db, admin_user,
+                with_unpublished_activities=True, slim=False, course=course,
+            )
         assert len(full_result[0].activities) == 1
