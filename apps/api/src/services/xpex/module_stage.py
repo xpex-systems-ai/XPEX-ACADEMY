@@ -8,6 +8,7 @@ storage objects automatically.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,29 +54,35 @@ TITLES = {
     "avaliacao": "Avaliação independente — Fundamentos de IA",
     "projeto": "Projeto — ficha de evidências",
 }
+APPROVED_MANIFEST_SHA256 = "e77796f7e1e6b121b08bcb36a366edfca65d40ff66cd8382b4be7bf7f9a63a72"
 APPROVED_VIDEO_SHA256 = "252ac2a3957f027c237f7bfd0d2620b33e6c56c6781e6f66188d47fd1418c4c1"
-
-
-def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_module_package(directory: Path) -> dict:
     """Validate package identity/hash, cardinality and answer structure."""
     directory = directory.resolve()
-    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest_path = directory / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("Invalid manifest")
+    manifest_bytes = manifest_path.read_bytes()
+    if hashlib.sha256(manifest_bytes).hexdigest() != APPROVED_MANIFEST_SHA256:
+        raise ValueError("Approved package manifest mismatch")
+    manifest = json.loads(manifest_bytes)
     if manifest.get("schema") != JOURNEY_SCHEMA or manifest.get("module") != "M01":
         raise ValueError("Wrong module/package schema")
+    snapshots = {}
     for filename in FILES:
         p = directory / filename
         if not p.is_file() or p.is_symlink() or p.stat().st_size > 30 * 1024 * 1024:
             raise ValueError(f"Invalid file: {filename}")
-        if _sha(p) != manifest.get("sha256", {}).get(filename):
+        blob = p.read_bytes()
+        snapshots[filename] = blob
+        if hashlib.sha256(blob).hexdigest() != manifest.get("sha256", {}).get(filename):
             raise ValueError(f"Hash mismatch: {filename}")
-    if _sha(directory / "aula.mp4") != APPROVED_VIDEO_SHA256:
+    if hashlib.sha256(snapshots["aula.mp4"]).hexdigest() != APPROVED_VIDEO_SHA256:
         raise ValueError("Approved video identity mismatch")
-    data = json.loads((directory / "conteudo.json").read_text())
-    diagnostic = json.loads((directory / "diagnostico.json").read_text())
+    data = json.loads(snapshots["conteudo.json"])
+    diagnostic = json.loads(snapshots["diagnostico.json"])
     for key, count in {"map": 6, "flashcards": 24, "quiz": 20, "assessment": 12, "cases": 8}.items():
         if not isinstance(data.get(key), list) or len(data[key]) != count:
             raise ValueError(f"Unexpected count: {key}")
@@ -129,8 +136,14 @@ async def stage_native_module(
     allow_test_filesystem: bool = False,
 ) -> dict:
     org = (await db.execute(select(Organization).where(Organization.org_uuid == org_uuid))).scalars().one_or_none()
-    course = (await db.execute(select(Course).where(Course.course_uuid == course_uuid))).scalars().one_or_none()
-    chapter = (await db.execute(select(Chapter).where(Chapter.chapter_uuid == chapter_uuid))).scalars().one_or_none()
+    course_stmt = select(Course).where(Course.course_uuid == course_uuid)
+    if execute:
+        course_stmt = course_stmt.with_for_update().execution_options(populate_existing=True)
+    course = (await db.execute(course_stmt)).scalars().one_or_none()
+    chapter_stmt = select(Chapter).where(Chapter.chapter_uuid == chapter_uuid)
+    if execute:
+        chapter_stmt = chapter_stmt.with_for_update().execution_options(populate_existing=True)
+    chapter = (await db.execute(chapter_stmt)).scalars().one_or_none()
     if not org or not course or not chapter or org.id != course.org_id or chapter.org_id != org.id or chapter.course_id != course.id:
         raise ValueError("Target organization, course and chapter must match")
     if course.public or course.published:
@@ -151,10 +164,12 @@ async def stage_native_module(
         if os.environ.get("TESTING") != "true" or dialect != "sqlite":
             raise ValueError("Filesystem exception is only allowed in isolated SQLite tests")
     else:
-        require_durable_media_storage()
+        if require_durable_media_storage() != "DURABLE_OBJECT_STORAGE":
+            raise ValueError("Native M01 requires verified S3 object storage; local volume path is not homologated")
+    package = load_module_package(package["directory"])
     now = datetime.now(UTC).isoformat()
     staged = []
-    package_id = _sha(package["directory"] / "manifest.json")
+    package_id = APPROVED_MANIFEST_SHA256
     for order, role in enumerate(ROLE_ORDER, 1):
         type_, subtype = ROLE_TYPES[role]
         uid = f"activity_{uuid4()}"
@@ -165,12 +180,16 @@ async def stage_native_module(
             filename = "aula.mp4" if role == "aula" else "caderno.pdf"
             path = package["directory"] / filename
             mimetype = "video/mp4" if role == "aula" else "application/pdf"
-            with path.open("rb") as fd:
+            blob = path.read_bytes()
+            expected_sha = package["manifest"]["sha256"][filename]
+            if hashlib.sha256(blob).hexdigest() != expected_sha:
+                raise ValueError("Media changed after package validation")
+            with io.BytesIO(blob) as fd:
                 upload = UploadFile(fd, filename=filename, headers=Headers({"content-type": mimetype}))
                 saved = await (upload_video if role == "aula" else upload_pdf)(upload, uid, org_uuid, course_uuid)
             media_dir = "video" if role == "aula" else "documentpdf"
             result = await read_content(f"courses/{course_uuid}/activities/{uid}/{media_dir}", "orgs", org_uuid, saved)
-            if hashlib.sha256(result).hexdigest() != _sha(path):
+            if hashlib.sha256(result).hexdigest() != expected_sha:
                 raise ValueError("Native media readback hash mismatch")
             payload = {"filename": saved, "activity_uuid": uid}
             if role == "aula":

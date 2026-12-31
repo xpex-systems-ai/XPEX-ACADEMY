@@ -341,3 +341,94 @@ async def test_course001_journey_on_postgresql(
     await run_course001_journey(
         db, org, course, chapter, activity, regular_user, admin_user, anonymous_user, mock_request,
     )
+
+
+@pytest.mark.asyncio
+async def test_native_stage_serializes_and_never_duplicates(engine, db, course, chapter, org, admin_user, tmp_path):
+    """Real Postgres row locks; synthetic payload/storage, no real course media."""
+    import hashlib
+
+    from src.db.courses.activities import Activity
+    from src.services.xpex import module_stage
+
+    course.public = False
+    course.published = False
+    db.add(course)
+    await db.commit()
+    blobs = {"aula.mp4": b"synthetic video", "caderno.pdf": b"synthetic document"}
+    for name, blob in blobs.items():
+        (tmp_path / name).write_bytes(blob)
+    package = {
+        "directory": tmp_path,
+        "manifest": {"sha256": {name: hashlib.sha256(blob).hexdigest() for name, blob in blobs.items()}},
+        "diagnostic": [],
+        "data": {"map": [], "flashcards": [], "quiz": [], "cases": [],
+                 "assessment": [{"q": "Synthetic?", "o": ["Yes", "No"], "a": 0}],
+                 "project": {"brief": "Synthetic", "rubric": [["Evidence", 100]]}},
+    }
+    args = {"org_uuid": org.org_uuid, "course_uuid": course.course_uuid,
+            "chapter_uuid": chapter.chapter_uuid, "operator_id": admin_user.id,
+            "package": package, "execute": True}
+    ready, release = asyncio.Event(), asyncio.Event()
+    async def upload_video(*_args):
+        ready.set()
+        await asyncio.wait_for(release.wait(), 5)
+        return "aula.mp4"
+    async def upload_pdf(*_args):
+        return "caderno.pdf"
+    async def read_content(_directory, _type, _org, filename):
+        return blobs[filename]
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as first, factory() as second:
+        with (
+            patch.object(module_stage, "load_module_package", return_value=package),
+            patch.object(module_stage, "require_durable_media_storage", return_value="DURABLE_OBJECT_STORAGE"),
+            patch.object(module_stage, "upload_video", upload_video),
+            patch.object(module_stage, "upload_pdf", upload_pdf),
+            patch.object(module_stage, "read_content", read_content),
+        ):
+            task_one = asyncio.create_task(module_stage.stage_native_module(first, **args))
+            await asyncio.wait_for(ready.wait(), 5)
+            task_two = asyncio.create_task(module_stage.stage_native_module(second, **args))
+            try:
+                done, _ = await asyncio.wait({task_two}, timeout=0.2)
+                assert not done, "second stage must block on the first transaction"
+            finally:
+                release.set()
+            assert (await asyncio.wait_for(task_one, 5))["status"] == "STAGED_PRIVATE"
+            with pytest.raises(ValueError, match="not empty"):
+                await asyncio.wait_for(task_two, 5)
+            await second.rollback()
+    async with factory() as check:
+        activities = (await check.execute(select(Activity).where(Activity.course_id == course.id))).scalars().all()
+        assert len(activities) == 9
+        assert all(not item.published for item in activities)
+
+
+@pytest.mark.asyncio
+async def test_native_stage_rechecks_course_after_waiting_for_publication(engine, db, course, chapter, org, admin_user):
+    """If publication wins the course lock, staging must refuse before media access."""
+    from src.db.courses.courses import Course
+    from src.services.xpex import module_stage
+
+    course.public = False
+    course.published = False
+    db.add(course)
+    await db.commit()
+    args = {"org_uuid": org.org_uuid, "course_uuid": course.course_uuid,
+            "chapter_uuid": chapter.chapter_uuid, "operator_id": admin_user.id,
+            "package": {}, "execute": True}
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as publisher, factory() as staging:
+        row = (await publisher.execute(select(Course).where(Course.id == course.id).with_for_update())).scalars().one()
+        row.published = True
+        publisher.add(row)
+        await publisher.flush()
+        with patch.object(module_stage, "load_module_package", side_effect=AssertionError("must not access package")):
+            task = asyncio.create_task(module_stage.stage_native_module(staging, **args))
+            done, _ = await asyncio.wait({task}, timeout=0.2)
+            assert not done
+            await publisher.commit()
+            with pytest.raises(ValueError, match="Refuse live/public course"):
+                await asyncio.wait_for(task, 5)
+            await staging.rollback()

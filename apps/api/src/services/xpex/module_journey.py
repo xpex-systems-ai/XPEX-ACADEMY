@@ -8,6 +8,17 @@ from __future__ import annotations
 from typing import Any
 
 JOURNEY_SCHEMA = "xpex.module-journey.v1"
+ENROLLMENT_MARKER = "xpex_admin_enrollment_v1"
+
+
+def admin_enrollment_marker(course, user_id: int) -> dict:
+    """Server-authored grant; never accept this value from a student payload."""
+    return {"course_id": course.id, "org_id": course.org_id, "user_id": user_id}
+
+
+def has_admin_enrollment(run, course, user_id: int) -> bool:
+    return isinstance(run.data, dict) and run.data.get(ENROLLMENT_MARKER) == admin_enrollment_marker(course, user_id)
+
 ROLE_TYPES: dict[str, tuple[str, str | None]] = {
     "diagnostico": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
     "aula": ("TYPE_VIDEO", "SUBTYPE_VIDEO_HOSTED"),
@@ -44,6 +55,7 @@ async def require_journey_access(activity, course, current_user, db_session) -> 
     from fastapi import HTTPException
     from sqlmodel import select
     from src.db.trail_runs import StatusEnum, TrailRun
+    from src.db.user_organizations import UserOrganization
     from src.db.users import AnonymousUser, APITokenUser
     from src.services.courses.locks import is_org_admin
 
@@ -63,14 +75,44 @@ async def require_journey_access(activity, course, current_user, db_session) -> 
         return
     if not activity.published or not course.published:
         raise HTTPException(status_code=403, detail="Private journey content is not published")
+    membership = (await db_session.execute(select(UserOrganization).where(
+        UserOrganization.org_id == course.org_id,
+        UserOrganization.user_id == current_user.id,
+    ))).scalars().first()
+    if membership is None:
+        raise HTTPException(status_code=403, detail="Private journey membership required")
     run = (await db_session.execute(select(TrailRun).where(
         TrailRun.course_id == course.id,
         TrailRun.org_id == course.org_id,
         TrailRun.user_id == current_user.id,
         TrailRun.status != StatusEnum.STATUS_CANCELLED,
     ))).scalars().first()
-    if run is None:
-        raise HTTPException(status_code=403, detail="Private journey enrollment required")
+    if run is None or not has_admin_enrollment(run, course, current_user.id):
+        raise HTTPException(status_code=403, detail="Private journey administrator enrollment required")
+
+
+async def require_journey_assignment_access(assignment, current_user, db_session) -> bool:
+    """Apply the same private journey boundary to the native assignment API."""
+    from fastapi import HTTPException
+    from sqlmodel import select
+    from src.db.courses.activities import Activity
+    from src.db.courses.courses import Course
+    from src.services.courses.locks import is_org_admin
+
+    activity = (await db_session.execute(select(Activity).where(
+        Activity.id == assignment.activity_id
+    ))).scalars().first()
+    if activity is None or not isinstance(activity.extra_metadata, dict) or "xpex_journey" not in activity.extra_metadata:
+        return False
+    course = (await db_session.execute(select(Course).where(
+        Course.id == assignment.course_id
+    ))).scalars().first()
+    if course is None or assignment.org_id != activity.org_id or assignment.course_id != activity.course_id:
+        raise HTTPException(status_code=403, detail="Private assignment scope mismatch")
+    await require_journey_access(activity, course, current_user, db_session)
+    if not assignment.published and not await is_org_admin(current_user.id, course.org_id, db_session):
+        raise HTTPException(status_code=403, detail="Private assignment is not published")
+    return True
 
 
 async def require_journey_file_access(parts, course, current_user, db_session) -> None:

@@ -59,6 +59,7 @@ from src.services.courses.certifications import (
 )
 from src.services.trail.trail import check_trail_presence
 from src.services.webhooks.dispatch import dispatch_webhooks
+from src.services.xpex.module_journey import require_journey_assignment_access
 
 logger = logging.getLogger(__name__)
 
@@ -357,10 +358,31 @@ def _grade_quiz_task(contents: dict, submission_data: dict, task_max: int) -> in
     return round(correct_units / total_units * task_max)
 
 
-def _student_safe_task(task: AssignmentTask, reveal_answers: bool) -> AssignmentTaskRead:
+def _student_safe_task(task: AssignmentTask, reveal_answers: bool, private_journey: bool = False) -> AssignmentTaskRead:
     """Build a detached response and omit quiz answer keys until authorized."""
     payload = AssignmentTaskRead.model_validate(task).model_dump()
-    if not reveal_answers and task.assignment_type == AssignmentTaskTypeEnum.QUIZ:
+    if not reveal_answers and private_journey:
+        contents = payload.get("contents") or {}
+        if task.assignment_type == AssignmentTaskTypeEnum.QUIZ:
+            payload["contents"] = {
+                "grading_mode": contents.get("grading_mode"),
+                "questions": [
+                    {
+                        "questionUUID": question.get("questionUUID"),
+                        "questionText": question.get("questionText"),
+                        "options": [
+                            {key: value for key, value in option.items() if key in {"optionUUID", "text", "type", "fileID"}}
+                            for option in question.get("options", [])
+                        ],
+                    }
+                    for question in contents.get("questions", [])
+                ],
+            }
+        elif task.assignment_type == AssignmentTaskTypeEnum.SHORT_ANSWER:
+            payload["contents"] = {key: value for key, value in contents.items() if key == "prompt"}
+        else:
+            payload["contents"] = {}
+    elif not reveal_answers and task.assignment_type == AssignmentTaskTypeEnum.QUIZ:
         contents = dict(payload.get("contents") or {})
         contents["questions"] = [
             {
@@ -784,6 +806,7 @@ async def create_assignment(
     assignment.creation_date = str(_local_now_naive())
     assignment.update_date = str(_local_now_naive())
     assignment.org_id = course.org_id
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Insert Assignment in DB
     db_session.add(assignment)
@@ -819,6 +842,8 @@ async def read_assignment(
 
     assignment, course_uuid, activity_uuid = row
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     await authorize_assignment_access(request, db_session, current_user, course_uuid, AccessAction.READ)
 
     result = AssignmentRead.model_validate(assignment)
@@ -849,6 +874,8 @@ async def read_assignment_from_activity_uuid(
 
     assignment, course_uuid, activity_uuid_val = row
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     await authorize_assignment_access(request, db_session, current_user, course_uuid, AccessAction.READ)
 
     result = AssignmentRead.model_validate(assignment)
@@ -874,6 +901,8 @@ async def update_assignment(
             detail="Assignment not found",
         )
 
+    was_private = await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -887,10 +916,15 @@ async def update_assignment(
     # RBAC check
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
 
+    identity_fields = ("org_id", "course_id", "chapter_id", "activity_id")
+    if was_private and any(getattr(assignment_object, key) not in (None, getattr(assignment, key)) for key in identity_fields):
+        raise HTTPException(status_code=403, detail="Private assignment identity cannot be changed")
     # Update only the fields that were passed in
     for var, value in vars(assignment_object).items():
         if value is not None:
             setattr(assignment, var, value)
+    if await require_journey_assignment_access(assignment, current_user, db_session) and not was_private:
+        raise HTTPException(status_code=403, detail="Cannot reassign a legacy assignment to a private journey")
     assignment.update_date = str(_local_now_naive())
 
     # Insert Assignment in DB
@@ -917,6 +951,8 @@ async def delete_assignment(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -978,6 +1014,8 @@ async def delete_assignment_from_activity_uuid(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # RBAC check
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
 
@@ -1011,6 +1049,8 @@ async def create_assignment_task(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1062,6 +1102,8 @@ async def read_assignment_tasks(
             detail="Assignment not found",
         )
 
+    private_journey = await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -1085,14 +1127,14 @@ async def read_assignment_tasks(
     tasks = list((await db_session.execute(statement)).scalars().all())
     is_instructor = await _is_assignment_instructor(request, current_user, course.course_uuid, db_session)
     reveal_answers = is_instructor
-    if not reveal_answers and assignment.show_correct_answers:
+    if not reveal_answers and not private_journey and assignment.show_correct_answers:
         graded = (await db_session.execute(select(AssignmentUserSubmission).where(
             AssignmentUserSubmission.assignment_id == assignment.id,
             AssignmentUserSubmission.user_id == current_user.id,
             AssignmentUserSubmission.submission_status == AssignmentUserSubmissionStatus.GRADED,
         ))).scalars().first()
         reveal_answers = graded is not None
-    return [_student_safe_task(task, reveal_answers) for task in tasks]
+    return [_student_safe_task(task, reveal_answers, private_journey) for task in tasks]
 
 
 async def read_assignment_task(
@@ -1123,6 +1165,8 @@ async def read_assignment_task(
             detail="Assignment not found",
         )
 
+    private_journey = await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -1138,14 +1182,14 @@ async def read_assignment_task(
 
     is_instructor = await _is_assignment_instructor(request, current_user, course.course_uuid, db_session)
     reveal_answers = is_instructor
-    if not reveal_answers and assignment.show_correct_answers:
+    if not reveal_answers and not private_journey and assignment.show_correct_answers:
         graded = (await db_session.execute(select(AssignmentUserSubmission).where(
             AssignmentUserSubmission.assignment_id == assignment.id,
             AssignmentUserSubmission.user_id == current_user.id,
             AssignmentUserSubmission.submission_status == AssignmentUserSubmissionStatus.GRADED,
         ))).scalars().first()
         reveal_answers = graded is not None
-    return _student_safe_task(assignmenttask, reveal_answers)
+    return _student_safe_task(assignmenttask, reveal_answers, private_journey)
 
 
 async def put_assignment_task_reference_file(
@@ -1176,6 +1220,8 @@ async def put_assignment_task_reference_file(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check for activity
     statement = select(Activity).where(Activity.id == assignment.activity_id)
@@ -1252,6 +1298,8 @@ async def put_assignment_task_submission_file(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check for activity
     statement = select(Activity).where(Activity.id == assignment.activity_id)
     activity = (await db_session.execute(statement)).scalars().first()
@@ -1323,6 +1371,8 @@ async def update_assignment_task(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -1378,6 +1428,8 @@ async def delete_assignment_task(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1564,6 +1616,8 @@ async def handle_assignment_task_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1769,6 +1823,8 @@ async def read_user_assignment_task_submissions(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -1831,6 +1887,8 @@ async def read_user_assignment_task_submissions_me_batch(
         )
 
     assignment, course_uuid = assignment_row
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     await check_resource_access(request, db_session, current_user, course_uuid, AccessAction.READ)
 
@@ -1898,6 +1956,8 @@ async def read_user_assignment_task_submissions_me(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -1944,6 +2004,8 @@ async def read_assignment_task_submissions(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -2008,6 +2070,8 @@ async def update_assignment_task_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -2111,6 +2175,8 @@ async def delete_assignment_task_submission(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -2166,6 +2232,8 @@ async def create_assignment_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -2476,6 +2544,8 @@ async def read_assignment_submissions(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
@@ -2546,6 +2616,8 @@ async def read_user_assignment_submissions(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -2663,6 +2735,8 @@ async def update_assignment_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if assignment user submission exists (scoped to this specific assignment)
     statement = select(AssignmentUserSubmission).where(
@@ -2825,6 +2899,8 @@ async def delete_assignment_submission(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if assignment user submission exists
     statement = select(AssignmentUserSubmission).where(
         AssignmentUserSubmission.user_id == user_id,
@@ -2904,6 +2980,8 @@ async def retry_assignment_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     if not assignment.allow_retries:
         raise HTTPException(
@@ -3190,6 +3268,8 @@ async def grade_assignment_submission(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     statement = select(Course).where(Course.id == assignment.course_id)
     course = (await db_session.execute(statement)).scalars().first()
 
@@ -3249,6 +3329,8 @@ async def get_grade_assignment_submission(
             status_code=404,
             detail="Assignment not found",
         )
+
+    await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -3345,6 +3427,8 @@ async def mark_activity_as_done_for_user(
             detail="Assignment not found",
         )
 
+    await require_journey_assignment_access(assignment, current_user, db_session)
+
     # Check if activity exists
     statement = select(Activity).where(Activity.id == assignment.activity_id)
     activity = (await db_session.execute(statement)).scalars().first()
@@ -3438,6 +3522,15 @@ async def get_assignments_from_course(
     # RBAC check
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
 
-    # return assignments read
-    return [AssignmentRead.model_validate(assignment) for assignment in assignments]
+    # Legacy course lists must not disclose staged private assignments.
+    visible = []
+    for assignment in assignments:
+        try:
+            await require_journey_assignment_access(assignment, current_user, db_session)
+        except HTTPException as exc:
+            if exc.status_code == 403:
+                continue
+            raise
+        visible.append(AssignmentRead.model_validate(assignment))
+    return visible
 

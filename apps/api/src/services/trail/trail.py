@@ -22,6 +22,7 @@ from src.services.courses.certifications import (
     is_course_fully_completed,
 )
 from src.services.webhooks.dispatch import dispatch_webhooks
+from src.services.xpex.module_journey import require_journey_access
 
 logger = logging.getLogger(__name__)
 
@@ -251,6 +252,10 @@ async def add_activity_to_trail(
     await check_resource_access(
         request, db_session, user, course.course_uuid, AccessAction.READ
     )
+
+    await require_journey_access(activity, course, user, db_session)
+    if isinstance(activity.extra_metadata, dict) and "xpex_journey" in activity.extra_metadata and activity.activity_type == "TYPE_ASSIGNMENT":
+        raise HTTPException(status_code=403, detail="Private assessments require native grading")
 
     trail = await check_trail_presence(
         org_id=course.org_id,
