@@ -14,6 +14,11 @@ function getApiUrl() {
   return base.endsWith('/') ? base : `${base}/`;
 }
 
+/** Same-origin authenticated proxy for the dedicated private M01 bucket. */
+export function getXpexPrivateMediaUrl(activityUUID: string) {
+  return `${getApiUrl()}api/v1/xpex/private-media/${encodeURIComponent(activityUUID)}`
+}
+
 /**
  * Get the streaming URL for an activity video.
  * Uses the optimized streaming endpoint with proper Range request support.

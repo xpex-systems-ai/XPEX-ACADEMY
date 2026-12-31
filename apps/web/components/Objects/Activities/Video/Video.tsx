@@ -2,6 +2,7 @@ import React from 'react'
 import YouTube from 'react-youtube'
 import { useOrg } from '@components/Contexts/OrgContext'
 import LearnHousePlayer from './LearnHousePlayer'
+import { getXpexPrivateMediaUrl } from '@services/media/media'
 import {
   isActivityHlsReady,
   resolveActivityVideoSource,
@@ -23,6 +24,7 @@ interface VideoActivityProps {
     content: {
       filename?: string
       uri?: string
+      xpex_private_media?: string
     }
     details?: VideoDetails
     extra_metadata?: {
@@ -90,10 +92,11 @@ function VideoActivity({ activity, course, orgUuid }: VideoActivityProps) {
     }
   }, [activity, org])
 
-  const hlsReady = isActivityHlsReady(activity)
+  const privateR2 = activity.content?.xpex_private_media === "xpex-r2-v1"
+  const hlsReady = !privateR2 && isActivityHlsReady(activity)
 
   const getInternalVideoSource = () =>
-    resolveActivityVideoSource({
+    privateR2 ? { src: getXpexPrivateMediaUrl(activity.activity_uuid), isHls: false } : resolveActivityVideoSource({
       hlsReady,
       orgUuid: resolvedOrgUuid,
       courseUuid: course?.course_uuid,
@@ -102,7 +105,7 @@ function VideoActivity({ activity, course, orgUuid }: VideoActivityProps) {
     })
 
   if (activity.activity_sub_type === 'SUBTYPE_VIDEO_HOSTED') {
-    const externalSource = resolveExternalHostedSource(activity.content?.uri)
+    const externalSource = privateR2 ? null : resolveExternalHostedSource(activity.content?.uri)
     const { src, isHls } = externalSource || getInternalVideoSource()
     if (!src) return <MissingVideo reason="A atividade está marcada como vídeo hospedado, mas ainda não possui arquivo de mídia ou URL HTTPS publicada." />
 
