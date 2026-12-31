@@ -2736,7 +2736,7 @@ async def update_assignment_submission(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    source_private = await require_journey_assignment_access(assignment, current_user, db_session)
 
     # Check if assignment user submission exists (scoped to this specific assignment)
     statement = select(AssignmentUserSubmission).where(
@@ -2801,6 +2801,9 @@ async def update_assignment_submission(
             )).scalars().first()
             if target is None or assignment.org_id != course.org_id:
                 raise HTTPException(status_code=400, detail="Submission reassignment must stay within the same course and organization")
+            target_private = await require_journey_assignment_access(target, current_user, db_session)
+            if source_private or target_private:
+                raise HTTPException(status_code=403, detail="Private assessments cannot receive reassigned submissions")
             existing = (await db_session.execute(
                 select(AssignmentUserSubmission.id).where(
                     AssignmentUserSubmission.assignment_id == target.id,

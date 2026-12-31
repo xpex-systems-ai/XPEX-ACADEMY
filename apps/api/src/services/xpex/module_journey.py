@@ -133,3 +133,44 @@ async def require_journey_file_access(parts, course, current_user, db_session) -
     if org is None or org.org_uuid != parts[1]:
         raise HTTPException(status_code=403, detail="Private journey organization mismatch")
     await require_journey_access(activity, course, current_user, db_session)
+
+
+def is_private_journey(metadata) -> bool:
+    return isinstance(metadata, dict) and "xpex_journey" in metadata
+
+
+async def require_private_journey_editor(metadata, course, current_user, db_session) -> None:
+    """Only a user administrator of this private course may administer tagged resources."""
+    from fastapi import HTTPException
+    from src.db.users import AnonymousUser, APITokenUser
+    from src.services.courses.locks import is_org_admin
+
+    if not is_private_journey(metadata):
+        return
+    if (
+        course.public
+        or isinstance(current_user, (AnonymousUser, APITokenUser))
+        or not getattr(current_user, "id", None)
+        or not await is_org_admin(current_user.id, course.org_id, db_session)
+    ):
+        raise HTTPException(status_code=403, detail="Private journey administration is restricted")
+
+
+async def course_contains_private_journey(course, db_session) -> bool:
+    from sqlmodel import select
+    from src.db.courses.activities import Activity
+    from src.db.courses.chapter_activities import ChapterActivity
+
+    metadata_rows = (await db_session.execute(select(Activity.extra_metadata).where(
+        (Activity.course_id == course.id)
+        | Activity.id.in_(select(ChapterActivity.activity_id).where(ChapterActivity.course_id == course.id))
+    ))).scalars().all()
+    return any(is_private_journey(meta) for meta in metadata_rows)
+
+
+async def forbid_private_journey_transfer(course, db_session) -> None:
+    """Generic export/clone is not the controlled private package/backup workflow."""
+    from fastapi import HTTPException
+
+    if await course_contains_private_journey(course, db_session):
+        raise HTTPException(status_code=403, detail="Private journey requires controlled package transfer")

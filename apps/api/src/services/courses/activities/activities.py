@@ -29,7 +29,12 @@ from src.services.courses.locks import (
     is_locked_for_user,
     is_org_admin,
 )
-from src.services.xpex.module_journey import require_journey_access
+from src.services.xpex.module_journey import (
+    is_private_journey,
+    journey_role,
+    require_journey_access,
+    require_private_journey_editor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +77,9 @@ async def create_activity(
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.CREATE)
 
+    await require_private_journey_editor(activity_object.extra_metadata, course, current_user, db_session)
+    if is_private_journey(activity_object.extra_metadata) and journey_role(activity_object.extra_metadata, activity_object.activity_type, activity_object.activity_sub_type) is None:
+        raise HTTPException(status_code=400, detail="Invalid private journey role")
     # Create Activity
     activity = Activity(**activity_object.model_dump())
 
@@ -396,6 +404,21 @@ async def update_activity(
     # Update only the fields that were explicitly set (not default values)
     # Using model_dump(exclude_unset=True) to get only the fields that were passed in
     update_data = activity_object.model_dump(exclude_unset=True)
+    if is_private_journey(activity.extra_metadata):
+        await require_private_journey_editor(activity.extra_metadata, course, current_user, db_session)
+        # A tag is the access boundary, not an ordinary editable field.
+        if "extra_metadata" in update_data and (
+            not is_private_journey(update_data["extra_metadata"])
+            or update_data["extra_metadata"]["xpex_journey"] != activity.extra_metadata["xpex_journey"]
+        ):
+            raise HTTPException(status_code=403, detail="Private journey identity is immutable")
+        for key in ("activity_type", "activity_sub_type", "lock_type"):
+            if key in update_data and update_data[key] != getattr(activity, key):
+                raise HTTPException(status_code=403, detail="Private journey type and lock are immutable")
+        if "content" in update_data and update_data["content"] != activity.content:
+            raise HTTPException(status_code=403, detail="Use the controlled private package to revise content")
+    elif is_private_journey(update_data.get("extra_metadata")):
+        raise HTTPException(status_code=403, detail="Create a private journey through the controlled workflow")
 
     # Create a version snapshot before updating content
     # This preserves the current state for version history
@@ -481,6 +504,8 @@ async def delete_activity(
         )
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
+
+    await require_private_journey_editor(activity.extra_metadata, course, current_user, db_session)
 
     # Clean up content files from storage
     from src.db.organizations import Organization
