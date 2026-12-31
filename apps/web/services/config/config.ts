@@ -94,7 +94,8 @@ const isDeployedRuntime = (): boolean =>
   process.env.VERCEL === '1'
   || Boolean(process.env.VERCEL_ENV)
   || process.env.LEARNHOUSE_DEPLOYED === 'true'
-  || (process.env.NODE_ENV === 'production' && process.env.LEARNHOUSE_LOCAL_DEVELOPMENT !== 'true'\n    && !(typeof window !== 'undefined' && isSameLoopbackBrowserOrigin(window.location.origin, getConfig('NEXT_PUBLIC_LEARNHOUSE_BACKEND_URL'))))
+  || (process.env.NODE_ENV === 'production' && process.env.LEARNHOUSE_LOCAL_DEVELOPMENT !== 'true'
+    && !(typeof window !== 'undefined' && isSameLoopbackBrowserOrigin(window.location.origin, getConfig('NEXT_PUBLIC_LEARNHOUSE_BACKEND_URL'))))
 
 const normalizeHostname = (hostname: string): string =>
   hostname.toLowerCase().replace(/^\[|\]$/g, '')
