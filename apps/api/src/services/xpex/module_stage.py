@@ -7,6 +7,7 @@ storage objects automatically.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -38,7 +39,9 @@ from src.services.courses.activities.uploads.videos import upload_video
 from src.services.courses.locks import is_org_admin
 from src.services.utils.upload_content import read_content
 from src.services.xpex.module_journey import JOURNEY_SCHEMA, ROLE_TYPES
-from src.services.xpex.video_media import require_durable_media_storage
+from src.services.xpex.private_r2 import (
+    BACKEND, dedicated_r2_enabled, get_private_r2_client, object_ref, readback_and_store,
+)
 from starlette.datastructures import Headers
 
 FILES = ("aula.mp4", "caderno.pdf", "conteudo.json", "diagnostico.json")
@@ -159,13 +162,15 @@ async def stage_native_module(
         return {"status": "DRY_RUN", "roles": list(ROLE_ORDER), "writes": 0}
     # A test-only SQLite path may use local fixtures; never bypass on Postgres.
     dialect = db.bind.dialect.name if db.bind else ""
-    if allow_test_filesystem:
+    use_private_r2 = not allow_test_filesystem
+    if use_private_r2:
+        if not dedicated_r2_enabled():
+            raise ValueError("Native M01 requires the dedicated private R2 bucket; no global storage fallback")
+        get_private_r2_client().close()
+    else:
         import os
         if os.environ.get("TESTING") != "true" or dialect != "sqlite":
             raise ValueError("Filesystem exception is only allowed in isolated SQLite tests")
-    else:
-        if require_durable_media_storage() != "DURABLE_OBJECT_STORAGE":
-            raise ValueError("Native M01 requires verified S3 object storage; local volume path is not homologated")
     package = load_module_package(package["directory"])
     now = datetime.now(UTC).isoformat()
     staged = []
@@ -184,14 +189,20 @@ async def stage_native_module(
             expected_sha = package["manifest"]["sha256"][filename]
             if hashlib.sha256(blob).hexdigest() != expected_sha:
                 raise ValueError("Media changed after package validation")
-            with io.BytesIO(blob) as fd:
-                upload = UploadFile(fd, filename=filename, headers=Headers({"content-type": mimetype}))
-                saved = await (upload_video if role == "aula" else upload_pdf)(upload, uid, org_uuid, course_uuid)
-            media_dir = "video" if role == "aula" else "documentpdf"
-            result = await read_content(f"courses/{course_uuid}/activities/{uid}/{media_dir}", "orgs", org_uuid, saved)
-            if hashlib.sha256(result).hexdigest() != expected_sha:
-                raise ValueError("Native media readback hash mismatch")
-            payload = {"filename": saved, "activity_uuid": uid}
+            if use_private_r2:
+                ref = object_ref(org_uuid, course_uuid, uid, role, len(blob), expected_sha)
+                await asyncio.to_thread(readback_and_store, ref, blob)
+                metadata["xpex_journey"]["media"] = {"backend": BACKEND, "size": ref.size, "sha256": ref.sha256}
+                payload = {"filename": filename, "activity_uuid": uid, "xpex_private_media": BACKEND}
+            else:
+                with io.BytesIO(blob) as fd:
+                    upload = UploadFile(fd, filename=filename, headers=Headers({"content-type": mimetype}))
+                    saved = await (upload_video if role == "aula" else upload_pdf)(upload, uid, org_uuid, course_uuid)
+                media_dir = "video" if role == "aula" else "documentpdf"
+                result = await read_content(f"courses/{course_uuid}/activities/{uid}/{media_dir}", "orgs", org_uuid, saved)
+                if hashlib.sha256(result).hexdigest() != expected_sha:
+                    raise ValueError("Native media readback hash mismatch")
+                payload = {"filename": saved, "activity_uuid": uid}
             if role == "aula":
                 payload["xpex_chapters"] = [
                     {"title": "Conceitos e modelos", "start": 0, "end": 81.44},

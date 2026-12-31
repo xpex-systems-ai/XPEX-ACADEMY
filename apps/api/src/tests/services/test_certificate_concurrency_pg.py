@@ -369,23 +369,24 @@ async def test_native_stage_serializes_and_never_duplicates(engine, db, course, 
     args = {"org_uuid": org.org_uuid, "course_uuid": course.course_uuid,
             "chapter_uuid": chapter.chapter_uuid, "operator_id": admin_user.id,
             "package": package, "execute": True}
-    ready, release = asyncio.Event(), asyncio.Event()
-    async def upload_video(*_args):
-        ready.set()
-        await asyncio.wait_for(release.wait(), 5)
-        return "aula.mp4"
-    async def upload_pdf(*_args):
-        return "caderno.pdf"
-    async def read_content(_directory, _type, _org, filename):
-        return blobs[filename]
+    import threading
+    from unittest.mock import MagicMock
+
+    ready, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    def store(ref, blob):
+        name = ref.key.rsplit("/", 1)[1]
+        assert blob == blobs[name]
+        if name == "aula.mp4":
+            loop.call_soon_threadsafe(ready.set)
+            assert release.wait(5)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with factory() as first, factory() as second:
         with (
             patch.object(module_stage, "load_module_package", return_value=package),
-            patch.object(module_stage, "require_durable_media_storage", return_value="DURABLE_OBJECT_STORAGE"),
-            patch.object(module_stage, "upload_video", upload_video),
-            patch.object(module_stage, "upload_pdf", upload_pdf),
-            patch.object(module_stage, "read_content", read_content),
+            patch.object(module_stage, "dedicated_r2_enabled", return_value=True),
+            patch.object(module_stage, "get_private_r2_client", return_value=MagicMock()),
+            patch.object(module_stage, "readback_and_store", store),
         ):
             task_one = asyncio.create_task(module_stage.stage_native_module(first, **args))
             await asyncio.wait_for(ready.wait(), 5)

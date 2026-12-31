@@ -1,7 +1,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from src.db.courses.activities import Activity
+from src.db.courses.courses import Course
+from src.db.organizations import Organization
 from src.core.events.database import get_db_session
 from src.db.users import PublicUser
 from src.security.api_token_utils import get_authenticated_non_api_token_user
@@ -34,6 +38,9 @@ from src.services.xpex.launch_ops import (
     list_launch_courses,
 )
 from src.services.xpex.launch_readiness import get_launch_readiness
+from src.services.xpex.module_journey import journey_role, require_journey_access
+from src.services.xpex.private_r2 import BACKEND, ROLE_FILES, object_ref, serve_private_r2
+from src.security.rbac.resource_access import AccessAction, AccessContext, ResourceAccessChecker
 from src.services.xpex.teacher_dashboard import get_teacher_dashboard
 from src.services.xpex.video_studio import (
     VideoBatchResponse,
@@ -48,6 +55,40 @@ from src.services.xpex.video_studio import (
 )
 
 router = APIRouter()
+
+
+@router.api_route("/private-media/{activity_uuid}", methods=["GET", "HEAD"])
+async def private_module_media(
+    request: Request,
+    activity_uuid: str,
+    current_user: Annotated[PublicUser, Depends(get_current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+):
+    """Serve only the server-staged media bound to the requested activity."""
+    activity = (await db_session.execute(select(Activity).where(Activity.activity_uuid == activity_uuid))).scalars().first()
+    if not activity or not isinstance(activity.extra_metadata, dict):
+        raise HTTPException(status_code=404, detail="Private media not found")
+    role = journey_role(activity.extra_metadata, activity.activity_type, activity.activity_sub_type)
+    meta = activity.extra_metadata.get("xpex_journey", {})
+    media = meta.get("media") if isinstance(meta, dict) else None
+    if role not in ROLE_FILES or not isinstance(media, dict) or media.get("backend") != BACKEND:
+        raise HTTPException(status_code=404, detail="Private media not found")
+    course = (await db_session.execute(select(Course).where(Course.id == activity.course_id))).scalars().first()
+    if course is None:
+        raise HTTPException(status_code=404, detail="Private media not found")
+    await require_journey_access(activity, course, current_user, db_session)
+    checker = ResourceAccessChecker(request, db_session, current_user)
+    decision = await checker.check_access(course.course_uuid, AccessAction.READ, AccessContext.PUBLIC_VIEW)
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail="Private media access denied")
+    organization = (await db_session.execute(select(Organization).where(Organization.id == course.org_id))).scalars().first()
+    if not organization or organization.id != activity.org_id:
+        raise HTTPException(status_code=403, detail="Private media access denied")
+    try:
+        ref = object_ref(organization.org_uuid, course.course_uuid, activity.activity_uuid, role, media.get("size"), media.get("sha256"))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Private media not found") from None
+    return await serve_private_r2(request, ref, head=request.method == "HEAD")
 
 
 @router.get("/learning-dashboard")
