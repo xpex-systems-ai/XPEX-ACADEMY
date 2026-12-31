@@ -260,3 +260,65 @@ async def test_stale_grade_waits_for_retry_then_rejects(
         assert submission.attempt_number == 2
         assert submission.submission_status == AssignmentUserSubmissionStatus.PENDING
         assert submission.grade == 0
+
+
+@pytest.mark.asyncio
+async def test_late_submission_webhook_cannot_complete_new_attempt(
+    engine, course, regular_user, admin_user, mock_request, passed_exam,
+):
+    """Hold the submission after its commit while a grade and retry finish."""
+    from fastapi import HTTPException
+
+    _, assignment = passed_exam
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def webhook(*args, **kwargs):
+        if kwargs.get("event_name") == assignments.analytics_events.ASSIGNMENT_SUBMITTED:
+            entered.set()
+            await asyncio.wait_for(release.wait(), 5)
+
+    with (
+        patch.object(assignments, "check_resource_access", new_callable=AsyncMock),
+        patch.object(assignments, "authorize_assignment_access", new_callable=AsyncMock),
+        patch.object(assignments, "authorization_verify_based_on_roles", new_callable=AsyncMock, return_value=False),
+        patch.object(assignments, "track", new_callable=AsyncMock),
+        patch.object(assignments, "dispatch_webhooks", webhook),
+    ):
+        async with factory() as first_retry:
+            await assignments.retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, first_retry, expected_attempt_number=1,
+            )
+        async with factory() as submit_db:
+            submit = asyncio.create_task(assignments.create_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, submit_db, expected_attempt_number=2,
+            ))
+            await asyncio.wait_for(entered.wait(), 5)
+            try:
+                async with factory() as grade_db:
+                    await assignments.grade_assignment_submission(
+                        mock_request, regular_user.id, assignment.assignment_uuid, admin_user,
+                        grade_db, expected_attempt_number=2,
+                    )
+                async with factory() as retry_db:
+                    result = await assignments.retry_assignment_submission(
+                        mock_request, assignment.assignment_uuid, regular_user,
+                        retry_db, expected_attempt_number=2,
+                    )
+                    assert result["attempt_number"] == 3
+            finally:
+                release.set()
+            with pytest.raises(HTTPException) as err:
+                await asyncio.wait_for(submit, 5)
+            assert err.value.status_code == 409
+
+    async with factory() as verify:
+        submission = (await verify.execute(select(AssignmentUserSubmission))).scalars().one()
+        step = (await verify.execute(select(TrailStep).where(
+            TrailStep.activity_id == assignment.activity_id,
+            TrailStep.user_id == regular_user.id,
+        ))).scalars().one()
+        assert submission.attempt_number == 3
+        assert submission.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert submission.grade == 0 and not step.complete
+        assert not (await verify.execute(select(CertificateUser))).scalars().all()

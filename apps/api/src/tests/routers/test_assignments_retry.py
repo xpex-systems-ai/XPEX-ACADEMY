@@ -829,3 +829,125 @@ class TestAttemptVersionGate:
         assert proof.submission_status == AssignmentUserSubmissionStatus.SUBMITTED
         assert proof.grade == 0 and task.grade == 0
         assert not (await db.execute(select(CertificateUser))).scalars().all()
+
+
+class TestReviewAttemptLifecycle:
+    async def test_rejection_preserves_generation_and_clears_grading(
+        self, db, regular_user, admin_user, mock_request, org, course, activity, assignment, assignment_task,
+    ):
+        from src.db.courses.assignments import AssignmentTaskSubmissionUpdate
+        from src.services.courses.activities.assignments import (
+            delete_assignment_submission,
+            handle_assignment_task_submission,
+        )
+
+        proof = await _make_user_submission(db, assignment.id, regular_user.id)
+        task = await _make_task_submission(db, assignment_task, regular_user.id, grade=90)
+        task.manually_graded = True
+        db.add(task)
+        await db.commit()
+        _, _, step = await _make_trail_artifacts(
+            db, org.id, course.id, activity.id, regular_user.id, complete=True,
+        )
+        await _make_certificate(db, course, regular_user.id)
+        with patch(
+            "src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock,
+        ):
+            result = await delete_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid, admin_user, db,
+                expected_attempt_number=1,
+            )
+        await db.refresh(proof)
+        await db.refresh(task)
+        await db.refresh(step)
+        assert result["attempt_number"] == proof.attempt_number == 2
+        assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert proof.grade == task.grade == 0
+        assert not task.manually_graded and task.task_submission == {"answer": "x"}
+        assert not step.complete and not step.teacher_verified
+        assert not (await db.execute(select(CertificateUser))).scalars().all()
+        auth = AsyncMock(side_effect=lambda *args, **kwargs: args[2] == "read")
+        with (
+            patch("src.services.courses.activities.assignments.authorization_verify_based_on_roles", auth),
+            patch("src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await handle_assignment_task_submission(
+                mock_request, assignment_task.assignment_task_uuid,
+                AssignmentTaskSubmissionUpdate(task_submission={"answer": "stale"}, expected_attempt_number=1),
+                regular_user, db,
+            )
+        assert exc.value.status_code == 409
+        await db.refresh(task)
+        assert task.task_submission == {"answer": "x"}
+
+    async def test_reassignment_keeps_origin_generation_and_new_target_identity(
+        self, db, regular_user, admin_user, mock_request, assignment, assignment_task,
+    ):
+        from src.db.courses.assignments import AssignmentUserSubmissionCreate
+        from src.services.courses.activities.assignments import (
+            update_assignment_submission,
+        )
+
+        proof = await _make_user_submission(
+            db, assignment.id, regular_user.id, status=AssignmentUserSubmissionStatus.SUBMITTED,
+        )
+        source_uuid = proof.assignmentusersubmission_uuid
+        task = await _make_task_submission(db, assignment_task, regular_user.id, grade=90)
+        task.manually_graded = True
+        db.add(task)
+        target_data = assignment.model_dump(exclude={"id"})
+        target_data["assignment_uuid"] = "assignment_target_review"
+        target = Assignment(**target_data)
+        db.add(target)
+        await db.commit()
+        await db.refresh(target)
+        with (
+            patch("src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock),
+            patch("src.services.courses.activities.assignments.authorization_verify_based_on_roles", new_callable=AsyncMock, return_value=True),
+            patch("src.services.courses.activities.assignments.check_course_completion_and_create_certificate", new_callable=AsyncMock),
+        ):
+            result = await update_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                AssignmentUserSubmissionCreate(assignment_id=target.id, expected_attempt_number=1),
+                admin_user, db,
+            )
+        await db.refresh(proof)
+        await db.refresh(task)
+        assert proof.assignment_id == assignment.id
+        assert proof.assignmentusersubmission_uuid == source_uuid
+        assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert proof.attempt_number == 2 and proof.grade == 0
+        assert result.assignment_id == target.id and result.attempt_number == 2
+        target_row = (await db.execute(select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.assignment_id == target.id,
+            AssignmentUserSubmission.user_id == regular_user.id,
+        ))).scalars().one()
+        assert target_row.assignmentusersubmission_uuid != source_uuid
+        assert task.grade == 0 and not task.manually_graded
+        assert len((await db.execute(select(AssignmentUserSubmission))).scalars().all()) == 2
+
+    async def test_duplicate_attempts_fail_closed_on_retry(
+        self, db, regular_user, mock_request, assignment,
+    ):
+        first = await _make_user_submission(db, assignment.id, regular_user.id)
+        duplicate = AssignmentUserSubmission(
+            **{
+                **first.model_dump(exclude={"id"}),
+                "assignmentusersubmission_uuid": "duplicate_review_attempt",
+            },
+        )
+        db.add(duplicate)
+        await db.commit()
+        with (
+            patch("src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=1,
+            )
+        assert exc.value.status_code == 409
+        await db.refresh(first)
+        await db.refresh(duplicate)
+        assert first.attempt_number == duplicate.attempt_number == 1
+        assert first.submission_status == duplicate.submission_status == AssignmentUserSubmissionStatus.GRADED
