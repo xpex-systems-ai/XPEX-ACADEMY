@@ -120,7 +120,7 @@ export default function TaskFileObject({ view, user_id, assignmentTaskUUID, atte
             task_submission_grade_feedback: '',
         };
         if (assignmentTaskUUID) {
-            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_submission_version: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
             if (res.success) {
                 assignmentTaskStateHook({
                     type: 'reload',

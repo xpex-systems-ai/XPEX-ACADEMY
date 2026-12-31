@@ -207,7 +207,7 @@ export async function submitAssignmentForGrading(
   attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions?expected_attempt_number=${attemptNumber}`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions?expected_submission_version=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -221,7 +221,7 @@ export async function deleteUserSubmission(
   attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}?expected_attempt_number=${attemptNumber}`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}?expected_submission_version=${attemptNumber}`,
     RequestBodyWithAuthHeader('DELETE', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -252,7 +252,7 @@ export async function putFinalGrade(
   // Only send a body when the caller actually passed feedback — otherwise the
   // backend leaves any existing note alone.
   const body = {
-    expected_attempt_number: attemptNumber,
+    expected_submission_version: attemptNumber,
     ...(overall_feedback !== undefined && overall_feedback !== null ? { overall_feedback } : {}),
   }
   const result: any = await fetch(
@@ -282,7 +282,7 @@ export async function retryAssignmentSubmission(
   attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/me/retry?expected_attempt_number=${attemptNumber}`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/me/retry?expected_submission_version=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -296,7 +296,7 @@ export async function markActivityAsDoneForUser(
   attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}/done?expected_attempt_number=${attemptNumber}`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}/done?expected_submission_version=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)

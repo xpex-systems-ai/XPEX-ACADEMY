@@ -1454,6 +1454,24 @@ _ASSIGNMENT_TASK_SUBMISSION_MUTABLE_FIELDS = {
 }
 
 
+def submission_version(submission: AssignmentUserSubmission | None) -> int:
+    """Monotonic wire token; legacy rows inherit the pedagogical attempt."""
+    if submission is None:
+        return 1
+    attempt = int(submission.attempt_number or 1)
+    return max(attempt, int(submission.submission_version or attempt))
+
+
+def resolve_expected_submission_version(
+    expected_attempt_number: int | None,
+    expected_submission_version: int | None,
+) -> int | None:
+    """Accept the deprecated wire alias, but never contradictory tokens."""
+    if expected_submission_version is not None and expected_attempt_number not in (None, expected_submission_version):
+        raise HTTPException(status_code=409, detail="Conflicting submission versions")
+    return expected_submission_version if expected_submission_version is not None else expected_attempt_number
+
+
 def _assert_expected_attempt(
     submission: AssignmentUserSubmission | None,
     expected_attempt_number: int | None,
@@ -1463,7 +1481,7 @@ def _assert_expected_attempt(
     Requests from legacy clients without a version only apply to attempt one.
     After a retry, omitting or supplying an old version fails closed.
     """
-    current = int(submission.attempt_number or 1) if submission else 1
+    current = submission_version(submission)
     if expected_attempt_number != current and (
         expected_attempt_number is not None or current > 1
     ):
@@ -1646,7 +1664,10 @@ async def handle_assignment_task_submission(
     learner_id = int(assignment_task_submission.user_id if assignment_task_submission else submitter.id)
     await _locked_task_attempt(
         assignment, course, learner_id, db_session,
-        expected_attempt_number=assignment_task_submission_object.expected_attempt_number,
+        expected_attempt_number=resolve_expected_submission_version(
+            assignment_task_submission_object.expected_attempt_number,
+            assignment_task_submission_object.expected_submission_version,
+        ),
         instructor=bool(is_instructor),
     )
     if assignment_task_submission_uuid:
@@ -2227,15 +2248,19 @@ async def create_assignment_submission(
             assignmentusersubmission_uuid=str(f"assignmentusersubmission_{uuid4()}"),
             submission_status=AssignmentUserSubmissionStatus.SUBMITTED,
             attempt_number=1,
+            submission_version=1,
             creation_date=str(_local_now_naive()),
             update_date=str(_local_now_naive()),
         )
 
+    assignment_user_submission.submission_version = submission_version(assignment_user_submission)
+    assignment_user_submission.returned_for_review = False
     # Insert Assignment User Submission in DB
     db_session.add(assignment_user_submission)
     await db_session.flush()
     submitted_id = assignment_user_submission.id
     submitted_attempt_number = int(assignment_user_submission.attempt_number or 1)
+    submitted_version = submission_version(assignment_user_submission)
     await db_session.commit()
 
     # Track assignment submission. attempt_number lets downstream consumers
@@ -2249,6 +2274,7 @@ async def create_assignment_submission(
             "assignment_uuid": assignment_uuid,
             "course_uuid": course.course_uuid,
             "attempt_number": submitted_attempt_number,
+            "submission_version": submitted_version,
         },
     )
     await dispatch_webhooks(
@@ -2259,6 +2285,7 @@ async def create_assignment_submission(
             "assignment": {"assignment_uuid": assignment_uuid},
             "course": {"course_uuid": course.course_uuid, "name": course.name},
             "attempt_number": submitted_attempt_number,
+            "submission_version": submitted_version,
         },
     )
 
@@ -2295,7 +2322,7 @@ async def create_assignment_submission(
         if (
             len(rows) != 1
             or rows[0].id != submitted_id
-            or int(rows[0].attempt_number or 1) != submitted_attempt_number
+            or submission_version(rows[0]) != submitted_version
             or rows[0].submission_status not in (
                 AssignmentUserSubmissionStatus.SUBMITTED,
                 AssignmentUserSubmissionStatus.GRADED,
@@ -2402,7 +2429,7 @@ async def create_assignment_submission(
                 db_session=db_session,
                 overall_feedback=None,
                 auto_graded=True,
-                expected_attempt_number=submitted_attempt_number,
+                expected_attempt_number=submitted_version,
             )
             # Ensure trailstep reflects completion (create_assignment_submission
             # above already created it with complete=True, but if one already
@@ -2415,7 +2442,7 @@ async def create_assignment_submission(
                     AssignmentUserSubmission.assignment_id == assignment.id,
                 ).execution_options(populate_existing=True)
             )).scalars().first()
-            if current and int(current.attempt_number or 1) == submitted_attempt_number and current.submission_status == AssignmentUserSubmissionStatus.GRADED:
+            if current and submission_version(current) == submitted_version and current.submission_status == AssignmentUserSubmissionStatus.GRADED:
                 trailstep.complete = True
                 trailstep.update_date = str(_local_now_naive())
                 db_session.add(trailstep)
@@ -2609,7 +2636,8 @@ async def _reopen_attempt_for_review(
         step.grade = ""
         step.update_date = now
         db_session.add(step)
-    submission.attempt_number = int(submission.attempt_number or 1) + 1
+    submission.submission_version = submission_version(submission) + 1
+    submission.returned_for_review = True
     submission.submission_status = AssignmentUserSubmissionStatus.PENDING
     submission.grade = 0
     submission.overall_feedback = None
@@ -2671,7 +2699,10 @@ async def update_assignment_submission(
     if not assignment_user_submission:
         raise HTTPException(status_code=404, detail="Assignment User Submission not found")
 
-    _assert_expected_attempt(assignment_user_submission, assignment_user_submission_object.expected_attempt_number)
+    _assert_expected_attempt(assignment_user_submission, resolve_expected_submission_version(
+        assignment_user_submission_object.expected_attempt_number,
+        assignment_user_submission_object.expected_submission_version,
+    ))
     reassigned = False
     if is_instructor:
         if (
@@ -2726,7 +2757,8 @@ async def update_assignment_submission(
                 grade=0,
                 assignmentusersubmission_uuid=f"assignmentusersubmission_{uuid4()}",
                 submission_status=AssignmentUserSubmissionStatus.PENDING,
-                attempt_number=2,
+                attempt_number=1,
+                submission_version=2,
                 creation_date=now,
                 update_date=now,
             )
@@ -2752,7 +2784,7 @@ async def update_assignment_submission(
 
     # Update only the fields that were passed in
     for var, value in vars(assignment_user_submission_object).items():
-        if var != "expected_attempt_number" and value is not None:
+        if var not in ("expected_attempt_number", "expected_submission_version") and value is not None:
             setattr(assignment_user_submission, var, value)
     if reassigned:
         assignment_user_submission.grade = 0
@@ -2835,6 +2867,8 @@ async def delete_assignment_submission(
     return {
         "message": "Assignment User Submission deleted",
         "attempt_number": assignment_user_submission.attempt_number,
+        "submission_version": submission_version(assignment_user_submission),
+        "returned_for_review": True,
         "submission_status": assignment_user_submission.submission_status,
     }
 
@@ -2970,7 +3004,9 @@ async def retry_assignment_submission(
     assignment_user_submission.submission_status = AssignmentUserSubmissionStatus.PENDING
     assignment_user_submission.grade = 0
     assignment_user_submission.overall_feedback = None
+    assignment_user_submission.submission_version = submission_version(assignment_user_submission) + 1
     assignment_user_submission.attempt_number = current_attempt + 1
+    assignment_user_submission.returned_for_review = False
     assignment_user_submission.update_date = str(_local_now_naive())
     db_session.add(assignment_user_submission)
 
@@ -2980,6 +3016,7 @@ async def retry_assignment_submission(
     return {
         "message": "Assignment User Submission reset for retry",
         "attempt_number": assignment_user_submission.attempt_number,
+        "submission_version": submission_version(assignment_user_submission),
         "max_retries": max_attempts,
         "submission": AssignmentUserSubmissionRead.model_validate(
             assignment_user_submission
@@ -3015,7 +3052,7 @@ async def _apply_grade_and_finalize(
     expected_attempt = _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
     await lock_course_learner(user_id, int(course.id), db_session)
     latest = await _canonical_attempt(int(assignment.id), user_id, db_session)
-    if latest is None or latest.id != assignment_user_submission.id or int(latest.attempt_number or 1) != expected_attempt:
+    if latest is None or latest.id != assignment_user_submission.id or submission_version(latest) != expected_attempt:
         raise HTTPException(status_code=409, detail="Submission attempt changed")
     if auto_graded and latest.submission_status != AssignmentUserSubmissionStatus.SUBMITTED:
         raise HTTPException(status_code=409, detail="Submission is no longer awaiting auto-grade")
@@ -3092,7 +3129,8 @@ async def _apply_grade_and_finalize(
         passing_score=assignment.passing_score,
     )
 
-    computed["attempt_number"] = expected_attempt
+    computed["attempt_number"] = int(assignment_user_submission.attempt_number or 1)
+    computed["submission_version"] = expected_attempt
     computed["tasks"] = _build_tasks_breakdown(
         assignment_tasks,
         task_submissions_by_task_id,
@@ -3278,6 +3316,7 @@ async def get_grade_assignment_submission(
         passing_score=assignment.passing_score,
     )
     grade_obj["attempt_number"] = int(assignment_user_submission.attempt_number or 1)
+    grade_obj["submission_version"] = submission_version(assignment_user_submission)
     grade_obj["tasks"] = _build_tasks_breakdown(
         assignment_tasks,
         task_submissions_by_task_id,

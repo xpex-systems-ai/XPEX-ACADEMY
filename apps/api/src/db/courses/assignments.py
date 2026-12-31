@@ -253,6 +253,7 @@ class AssignmentTaskSubmissionUpdate(SQLModel):
     """Model for updating an assignment task submission."""
 
     expected_attempt_number: int | None = Field(default=None, ge=1)
+    expected_submission_version: int | None = Field(default=None, ge=1)
 
     assignment_task_id: int | None = None
     assignment_task_submission_uuid: str | None = None
@@ -325,6 +326,8 @@ class AssignmentUserSubmissionBase(SQLModel):
     # AssignmentUserSubmission row tracks the student's latest attempt while
     # still bounding how many times they can resubmit.
     attempt_number: int = 1
+    submission_version: int | None = Field(default=None)
+    returned_for_review: bool = False
     user_id: int = Field(
         sa_column=Column("user_id", ForeignKey("user.id", ondelete="CASCADE"))
     )
@@ -345,6 +348,7 @@ class AssignmentUserSubmissionCreate(SQLModel):
 
     assignment_id: int
     expected_attempt_number: int | None = Field(default=None, ge=1)
+    expected_submission_version: int | None = Field(default=None, ge=1)
     # Only the fields the update endpoint guards for students are exposed here.
     # attempt_number / overall_feedback are intentionally NOT settable through
     # this model: the update service does not strip them for non-instructors,
@@ -388,6 +392,8 @@ class AssignmentUserSubmission(AssignmentUserSubmissionBase, table=True):
     grade: int
     overall_feedback: str | None = None
     attempt_number: int = 1
+    submission_version: int | None = Field(default=None)
+    returned_for_review: bool = False
     user_id: int = Field(
         sa_column=Column("user_id", ForeignKey("user.id", ondelete="CASCADE"))
     )

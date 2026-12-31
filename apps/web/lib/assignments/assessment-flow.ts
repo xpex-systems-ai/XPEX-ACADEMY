@@ -136,3 +136,14 @@ export function getAttemptNumber(submission: unknown): number {
   const value = Number(submission[0]?.attempt_number || 1)
   return Number.isFinite(value) && value > 0 ? value : 1
 }
+
+// Security generation is independent of the student-visible retry counter.
+export function getSubmissionVersion(submission: unknown): number {
+  const row = Array.isArray(submission) ? submission[0] : submission
+  if (!row || typeof row !== 'object') return 1
+  const data = row as { submission_version?: number; attempt_number?: number }
+  const attempt = Number(data.attempt_number || 1)
+  const version = Number(data.submission_version || attempt)
+  return Math.max(Number.isInteger(attempt) && attempt > 0 ? attempt : 1,
+    Number.isInteger(version) && version > 0 ? version : 1)
+}

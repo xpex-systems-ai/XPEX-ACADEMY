@@ -102,20 +102,22 @@ async def test_course001_learner_enroll_progress_fail_pass_retry_reject(
         assert len(steps) == 11 and all(s.complete for s in steps)
         assert not await certificates()
 
-        async def submit_and_check(attempt, a, b, grade):
+        async def submit_and_check(attempt, a, b, grade, version=None):
+            version = attempt if version is None else version
             for i, answer in [(1, a), (2, b)]:
                 await assignments.handle_assignment_task_submission(
                     mock_request, f"assignmenttask_course001_lab_{i}",
                     AssignmentTaskSubmissionUpdate(
-                        task_submission={"answer": answer}, expected_attempt_number=attempt,
+                        task_submission={"answer": answer}, expected_submission_version=version,
                     ),
                     regular_user, db,
                 )
             result = await assignments.create_assignment_submission(
                 mock_request, assessment.assignment_uuid, regular_user, db,
-                expected_attempt_number=attempt,
+                expected_attempt_number=version,
             )
             assert result.attempt_number == attempt
+            assert result.submission_version == version
             assert result.submission_status == AssignmentUserSubmissionStatus.GRADED
             assert result.grade == grade
             assert len(await certificates()) == int(grade >= 70)
@@ -160,19 +162,20 @@ async def test_course001_learner_enroll_progress_fail_pass_retry_reject(
             mock_request, regular_user.id, assessment.assignment_uuid, admin_user, db,
             expected_attempt_number=3,
         )
-        assert rejected["attempt_number"] == 4
+        assert rejected["attempt_number"] == 3 and rejected["submission_version"] == 4
         assert not await certificates()
         current = (await assignments.read_user_assignment_submissions_me(
             mock_request, assessment.assignment_uuid, regular_user, db,
         ))[0]
-        assert current.attempt_number == 4 and current.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert current.attempt_number == 3 and current.submission_version == 4
+        assert current.returned_for_review and current.submission_status == AssignmentUserSubmissionStatus.PENDING
         with pytest.raises(HTTPException) as stale_final:
             await assignments.create_assignment_submission(
                 mock_request, assessment.assignment_uuid, regular_user, db,
                 expected_attempt_number=3,
             )
         assert stale_final.value.status_code == 409
-        await submit_and_check(4, "modelo", "evidência", 100)
+        await submit_and_check(3, "modelo", "evidência", 100, version=4)
         assert len(await certificates()) == 1
         steps = (await db.execute(select(TrailStep))).scalars().all()
         assert len(steps) == 12 and all(s.complete for s in steps)
