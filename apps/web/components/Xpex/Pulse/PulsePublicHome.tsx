@@ -60,13 +60,14 @@ export function PulsePublicHome() {
           <a href="#pulse-curated-videos">▦ Curadoria</a>
           <a href="#pulse-public-news">◉ Radar e notícias</a>
           <a href="#pulse-public-resources">✦ Recursos</a>
-          <a href="/login?next=%2Fxpex%2Fpulse">↗ Área do aluno</a>
+          <a href="/xpex/pulse">↗ Mentoria e progresso do aluno</a>
         </nav>
+        <a className="pulse-public-back" href="/">← Academy</a>
         <a className="pulse-public-back" href="https://xpex-smartbio.onrender.com/">← SmartBio</a>
         <div className="pulse-public-legal"><span>XPeX Academy AI</span><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/blob/feat/xpex-pulse-public-native-20261230/LICENSE">Licença AGPL-3.0</a><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/tree/feat/xpex-pulse-public-native-20261230">Código-fonte correspondente</a></div>
       </aside>
       <main className="pulse-container pulse-public-main" id="pulse-public-main">
-        <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/login?next=%2Fxpex%2Fpulse">Entrar como aluno ↗</a></div>
+        <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/xpex/pulse">Minha área de aluno ↗</a></div>
         <PulseHero publicMode />
         <p className="pulse-public-disclosure">Curadoria editorial conferida em 30/12/2026. Links para as fontes originais; sem feed ao vivo, métricas de audiência ou serviços de IA públicos nesta edição.</p>
 
@@ -104,7 +105,7 @@ export function PulsePublicHome() {
             </section>
             <section className="pulse-dual-bottom-grid" aria-label="Radar XPeX e acesso do aluno">
               <div className="pulse-dual-col"><PulseRadarBlock items={PUBLIC_PULSE_RADAR} label="Curado" publicMode /></div>
-              <div className="pulse-dual-col pulse-public-student"><div className="pulse-panel-header"><div className="pulse-panel-title-wrap"><span className="pulse-panel-accent-tag">COPILOT PEDAGÓGICO</span><h3 className="pulse-panel-title">APRENDA COM XARA</h3></div><span className="pulse-label-badge">Área protegida</span></div><p>O progresso acadêmico, a mentoria XARA, avaliações e certificados continuam reservados aos alunos autorizados. Explore a curadoria sem autenticação.</p><a className="pulse-action-btn-primary" href="/login?next=%2Fxpex%2Fpulse">Entrar na área do aluno ↗</a></div>
+              <div className="pulse-dual-col pulse-public-student"><div className="pulse-panel-header"><div className="pulse-panel-title-wrap"><span className="pulse-panel-accent-tag">COPILOT PEDAGÓGICO</span><h3 className="pulse-panel-title">APRENDA COM XARA</h3></div><span className="pulse-label-badge">Área protegida</span></div><p>O progresso acadêmico, a mentoria XARA, avaliações e certificados continuam reservados aos alunos autorizados. Explore a curadoria sem autenticação.</p><a className="pulse-action-btn-primary" href="/xpex/pulse">Abrir mentoria do aluno ↗</a></div>
             </section>
             <div id="pulse-public-resources"><PulseResourceGrid cards={PUBLIC_PULSE_RESOURCES} /></div>
           </>

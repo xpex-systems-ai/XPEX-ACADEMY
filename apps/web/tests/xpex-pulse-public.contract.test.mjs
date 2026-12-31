@@ -41,3 +41,16 @@ test('guest Pulse never mounts global authentication, analytics or task provider
     assert.ok(providers.indexOf('<'+name) > providers.indexOf('function AuthenticatedProviders'), name)
   }
 })
+
+
+test('Academy landing and student menu use the same canonical public Pulse as SmartBio', () => {
+  const landing = read('components/Landings/XpexAcademy/XpexAcademyLanding.tsx')
+  const shell = read('components/Xpex/XpexAuthenticatedShell.tsx')
+  const home = read('components/Xpex/Pulse/PulsePublicHome.tsx')
+  assert.ok(landing.includes('href="/xpex/pulse/public"'))
+  assert.ok(shell.includes("label: 'XPeX Pulse', icon: Radio, href: '/xpex/pulse/public'"))
+  assert.ok(shell.includes("if (href === '/xpex/pulse/public') return ("))
+  assert.ok(shell.includes('<a key={label} href={href}'))
+  assert.ok(home.includes('href="/xpex/pulse">↗ Mentoria e progresso do aluno'))
+  assert.ok(home.includes('href="/">← Academy'))
+})
