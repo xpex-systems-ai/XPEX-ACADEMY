@@ -10,6 +10,7 @@ Follows the same pattern as upload_content.py and frontend media.ts:
 import functools
 import logging
 import os
+import re
 import threading
 from urllib.parse import urlsplit
 
@@ -69,9 +70,17 @@ def storage_s3_options(endpoint_url: str | None) -> dict:
     """Consistent signing and path addressing for the configured S3 provider."""
     host = urlsplit(endpoint_url or "").hostname or ""
     supabase = host.endswith(".supabase.co")
+    backblaze = host.endswith(".backblazeb2.com")
     region = os.environ.get("LEARNHOUSE_S3_API_REGION")
     if supabase and not region:
         raise ValueError("Supabase Storage requires its explicit project region")
+    if backblaze:
+        endpoint = urlsplit(endpoint_url or "")
+        match = re.fullmatch(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", host)
+        if not match or endpoint.scheme != "https" or endpoint.path not in ("", "/") or endpoint.query or endpoint.fragment or endpoint.username or endpoint.password or endpoint.port not in (None, 443):
+            raise ValueError("Backblaze B2 requires its HTTPS regional S3 endpoint without a bucket path")
+        if region != match.group(1):
+            raise ValueError("Backblaze B2 requires the explicit region matching the S3 endpoint")
     region = region or "auto"
     return {
         "region_name": region,
@@ -80,7 +89,7 @@ def storage_s3_options(endpoint_url: str | None) -> dict:
             connect_timeout=10,
             read_timeout=60,
             retries={"max_attempts": 2},
-            s3={"addressing_style": "path"} if supabase else {},
+            s3={"addressing_style": "path"} if supabase or backblaze else {},
         ),
     }
 
