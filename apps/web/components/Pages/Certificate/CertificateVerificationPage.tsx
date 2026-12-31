@@ -305,8 +305,8 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Certificate ID</label>
-                  <div className="bg-gray-50 p-3 rounded-lg">
-                    <code className="text-sm text-gray-900 break-all">
+                  <div className="p-3 rounded-lg" style={{ backgroundColor: '#f8fafc' }}>
+                    <code className="text-sm break-all" style={{ color: '#0f172a' }} data-testid="certificate-record-id">
                       {certificateData.certificate_user.user_certification_uuid}
                     </code>
                   </div>
@@ -314,15 +314,15 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Course Name</label>
-                  <div className="bg-gray-50 p-3 rounded-lg">
-                    <span className="text-gray-900">{certificateData.course.name}</span>
+                  <div className="p-3 rounded-lg" style={{ backgroundColor: '#f8fafc' }}>
+                    <span style={{ color: '#0f172a' }}>{certificateData.course.name}</span>
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Certification Type</label>
-                  <div className="bg-gray-50 p-3 rounded-lg">
-                    <span className="text-gray-900 capitalize">
+                  <div className="p-3 rounded-lg" style={{ backgroundColor: '#f8fafc' }}>
+                    <span className="capitalize" style={{ color: '#0f172a' }} data-testid="certificate-record-type">
                       {certificationType ? certificationType.replace(/_/g, ' ') : 'Not specified'}
                     </span>
                   </div>
@@ -330,8 +330,8 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Awarded Date</label>
-                  <div className="bg-gray-50 p-3 rounded-lg">
-                    <span className="text-gray-900">
+                  <div className="p-3 rounded-lg" style={{ backgroundColor: '#f8fafc' }}>
+                    <span style={{ color: '#0f172a' }}>
                       {formattedDate ?? 'Not specified'}
                     </span>
                   </div>
@@ -340,8 +340,8 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
                 {certificateInstructor && (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Instructor</label>
-                    <div className="bg-gray-50 p-3 rounded-lg">
-                      <span className="text-gray-900">{certificateInstructor}</span>
+                    <div className="p-3 rounded-lg" style={{ backgroundColor: '#f8fafc' }}>
+                      <span style={{ color: '#0f172a' }}>{certificateInstructor}</span>
                     </div>
                   </div>
                 )}

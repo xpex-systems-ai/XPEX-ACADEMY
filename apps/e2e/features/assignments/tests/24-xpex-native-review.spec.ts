@@ -210,6 +210,11 @@ test('complete synthetic Course 001 through real browser and verify the certific
   // Legacy gold template does not include type or printable design metadata.
   await expect(page.getByText('Certificate record verified. The original certificate template is unavailable.')).toBeVisible()
   await expect(page.getByText('Not specified',{exact:true}).first()).toBeVisible()
+  // Keep record values legible under both the institutional theme and default theme.
+  await expect(page.getByTestId('certificate-record-id')).toHaveText(id)
+  await expect(page.getByTestId('certificate-record-id')).toHaveCSS('color','rgb(15, 23, 42)')
+  await expect(page.getByTestId('certificate-record-id').locator('..')).toHaveCSS('background-color','rgb(248, 250, 252)')
+  await expect(page.getByTestId('certificate-record-type')).toHaveCSS('color','rgb(15, 23, 42)')
   await page.screenshot({path:testInfo.outputPath('07-verificacao-publica.png')})
 
   async function openNativeExam() {
