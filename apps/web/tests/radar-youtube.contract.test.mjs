@@ -16,6 +16,7 @@ test('fixed channel allowlist, official ids, topical filter and metadata checks 
   const calls=[]
   const requester=async(resource,params)=>{
     calls.push([resource,params])
+    if(resource==='videos') assert.equal('maxResults' in params,false, 'videos.list with id disallows maxResults')
     if(resource==='channels')return [{id:channel,contentDetails:{relatedPlaylists:{uploads:playlist}}},{id:'UCunapprovedxxxxxxxxxxxx',contentDetails:{relatedPlaylists:{uploads:'UUunapprovedxxxxxxxxxxxx'}}}]
     if(resource==='playlistItems')return [hit,bad,kid,privateId,irrelevant].map(id=>({snippet:{title:id===irrelevant?'Travel to the beach':'AI agents',resourceId:{videoId:id}}}))
     return [{...base,id:hit},{...base,id:bad,snippet:{...base.snippet,channelId:'unknown'}},{...base,id:kid,status:{...publicStatus,madeForKids:true}},{...base,id:privateId,status:{...publicStatus,privacyStatus:'private'}},{...base,id:irrelevant},{...base,id:'wjZofJX0v4M'}]

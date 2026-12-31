@@ -48,7 +48,7 @@ export async function collectRadarVideos(request: Requester, now: string, review
   }
   const ids = [...new Set([...PUBLIC_PULSE_VIDEOS.map(v=>v.youtubeId),...candidates])].slice(0,60)
   const verified = new Map<string, ApiItem>()
-  for (let i=0;i<ids.length;i+=50) for (const item of await request('videos', {part:'snippet,status,contentDetails',id:ids.slice(i,i+50).join(','),maxResults:'50'})) {
+  for (let i=0;i<ids.length;i+=50) for (const item of await request('videos', {part:'snippet,status,contentDetails',id:ids.slice(i,i+50).join(',')})) {
     if (item.id && validVideoId.test(item.id) && ids.includes(item.id)) verified.set(item.id,item)
   }
   const curated = PUBLIC_PULSE_VIDEOS.flatMap(v => {
