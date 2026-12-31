@@ -127,9 +127,57 @@ async def require_journey_file_access(parts, course, current_user, db_session) -
     activity = (await db_session.execute(
         select(Activity).where(Activity.activity_uuid == parts[5])
     )).scalars().first()
-    if activity is None or not isinstance(activity.extra_metadata, dict) or "xpex_journey" not in activity.extra_metadata:
-        return
+    if activity is None or activity.course_id != course.id or activity.org_id != course.org_id:
+        raise HTTPException(status_code=403, detail="Activity file has no matching course activity")
     org = (await db_session.execute(select(Organization).where(Organization.id == course.org_id))).scalars().first()
     if org is None or org.org_uuid != parts[1]:
         raise HTTPException(status_code=403, detail="Private journey organization mismatch")
-    await require_journey_access(activity, course, current_user, db_session)
+    if is_private_journey(activity.extra_metadata):
+        await require_journey_access(activity, course, current_user, db_session)
+        # The pilot project uses text responses. Until per-submission file
+        # ownership is implemented, never allow classmates to fetch uploads.
+        if "assignments" in parts and "subs" in parts:
+            from src.services.courses.locks import is_org_admin
+            if not await is_org_admin(current_user.id, course.org_id, db_session):
+                raise HTTPException(status_code=403, detail="Private submission file ownership not verified")
+
+
+def is_private_journey(metadata) -> bool:
+    return isinstance(metadata, dict) and "xpex_journey" in metadata
+
+
+async def require_private_journey_editor(metadata, course, current_user, db_session) -> None:
+    """Only a user administrator of this private course may administer tagged resources."""
+    from fastapi import HTTPException
+    from src.db.users import AnonymousUser, APITokenUser
+    from src.services.courses.locks import is_org_admin
+
+    if not is_private_journey(metadata):
+        return
+    if (
+        course.public
+        or isinstance(current_user, (AnonymousUser, APITokenUser))
+        or not getattr(current_user, "id", None)
+        or not await is_org_admin(current_user.id, course.org_id, db_session)
+    ):
+        raise HTTPException(status_code=403, detail="Private journey administration is restricted")
+
+
+async def course_contains_private_journey(course, db_session) -> bool:
+    from sqlmodel import select
+    from src.db.courses.activities import Activity
+    from src.db.courses.chapter_activities import ChapterActivity
+
+    metadata_rows = (await db_session.execute(select(Activity.extra_metadata).where(
+        (Activity.course_id == course.id)
+        | Activity.id.in_(select(ChapterActivity.activity_id).where(ChapterActivity.course_id == course.id))
+    ))).scalars().all()
+    return any(is_private_journey(meta) for meta in metadata_rows)
+
+
+async def forbid_private_journey_transfer(course, db_session) -> None:
+    """Generic export/clone is not the controlled private package/backup workflow."""
+    from fastapi import HTTPException
+
+    if await course_contains_private_journey(course, db_session):
+        raise HTTPException(status_code=403, detail="Private journey requires controlled package transfer")

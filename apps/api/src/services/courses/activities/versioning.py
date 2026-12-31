@@ -15,7 +15,7 @@ from src.db.users import AnonymousUser, PublicUser, User
 from src.security.features_utils.usage import check_feature_access
 from src.security.rbac import AccessAction, check_resource_access
 from src.services.webhooks.dispatch import dispatch_webhooks
-from src.services.xpex.module_journey import require_journey_access
+from src.services.xpex.module_journey import is_private_journey, require_journey_access
 
 # Maximum number of versions to keep per activity
 # Change this constant to adjust how many saves are stored
@@ -305,6 +305,9 @@ async def restore_activity_version(
         )
 
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
+
+    if is_private_journey(activity.extra_metadata):
+        raise HTTPException(status_code=403, detail="Use the controlled private package to restore content")
 
     # Get the version to restore
     statement = (

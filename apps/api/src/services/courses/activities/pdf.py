@@ -1,9 +1,9 @@
-from typing import Optional
-from src.db.courses.courses import Course
-from src.db.organizations import Organization
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from fastapi import HTTPException, Request, UploadFile, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from src.db.courses.chapters import Chapter
 from src.db.courses.activities import (
     Activity,
     ActivityRead,
@@ -11,13 +11,14 @@ from src.db.courses.activities import (
     ActivityTypeEnum,
 )
 from src.db.courses.chapter_activities import ChapterActivity
+from src.db.courses.chapters import Chapter
 from src.db.courses.course_chapters import CourseChapter
+from src.db.courses.courses import Course
+from src.db.organizations import Organization
 from src.db.users import AnonymousUser, PublicUser
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.courses.activities.uploads.pdfs import upload_pdf
-from fastapi import HTTPException, status, UploadFile, Request
-from uuid import uuid4
-from datetime import datetime
-from src.security.rbac import check_resource_access, AccessAction
+from src.services.xpex.module_journey import is_private_journey
 
 
 async def create_documentpdf_activity(
@@ -27,7 +28,7 @@ async def create_documentpdf_activity(
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
     pdf_file: UploadFile | None = None,
-    extra_metadata: Optional[dict] = None,
+    extra_metadata: dict | None = None,
 ):
     # get chapter_id
     statement = select(Chapter).where(Chapter.id == chapter_id)
@@ -111,8 +112,8 @@ async def create_documentpdf_activity(
         org_id=org_id if org_id else 0,
         course_id=coursechapter.course_id,
         activity_uuid=activity_uuid,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
         extra_metadata=extra_metadata,
     )
 
@@ -137,8 +138,8 @@ async def create_documentpdf_activity(
         activity_id=activity.id,  # type: ignore
         course_id=coursechapter.course_id,
         org_id=coursechapter.org_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).astimezone().replace(tzinfo=None)),
         order=to_be_used_order,
     )
 
@@ -155,7 +156,7 @@ async def update_documentpdf_activity(
     activity_uuid: str,
     current_user: PublicUser | AnonymousUser,
     db_session: AsyncSession,
-    name: Optional[str] = None,
+    name: str | None = None,
     pdf_file: UploadFile | None = None,
 ) -> ActivityRead:
     statement = select(Activity).where(Activity.activity_uuid == activity_uuid)
@@ -173,6 +174,9 @@ async def update_documentpdf_activity(
     await check_resource_access(
         request, db_session, current_user, course.course_uuid, AccessAction.UPDATE
     )
+
+    if is_private_journey(activity.extra_metadata):
+        raise HTTPException(status_code=403, detail="Use the controlled private package to replace media")
 
     if name:
         activity.name = name
@@ -197,7 +201,7 @@ async def update_documentpdf_activity(
             content["filename"] = saved_filename
             activity.content = content
 
-    activity.update_date = str(datetime.now())
+    activity.update_date = str(datetime.now(UTC).astimezone().replace(tzinfo=None))
     db_session.add(activity)
     await db_session.commit()
     await db_session.refresh(activity)

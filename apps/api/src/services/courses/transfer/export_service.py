@@ -10,13 +10,11 @@ import json
 import os
 import tempfile
 import zipfile
-from datetime import datetime
-from typing import Optional
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, Request
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
 from src.db.courses.activities import Activity
 from src.db.courses.blocks import Block
 from src.db.courses.chapter_activities import ChapterActivity
@@ -24,11 +22,15 @@ from src.db.courses.chapters import Chapter
 from src.db.courses.course_chapters import CourseChapter
 from src.db.courses.courses import Course
 from src.db.organizations import Organization
-from src.db.users import PublicUser, AnonymousUser, APITokenUser
-from src.security.rbac import check_resource_access, AccessAction
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
+from src.security.rbac import AccessAction, check_resource_access
+from src.services.xpex.module_journey import (
+    forbid_private_journey_transfer,
+    is_private_journey,
+)
 
-from .models import ExportManifest, ExportCourseInfo
-from .storage_utils import read_file_content, list_directory, walk_directory
+from .models import ExportCourseInfo, ExportManifest
+from .storage_utils import list_directory, read_file_content, walk_directory
 
 # File extensions that are already compressed — use ZIP_STORED to skip
 # re-compression, saving significant CPU on large media files.
@@ -42,7 +44,7 @@ _ALREADY_COMPRESSED = frozenset({
 
 def _stored_zipinfo(entry_path: str) -> zipfile.ZipInfo:
     """Create a ZipInfo with ZIP_STORED and the current timestamp."""
-    info = zipfile.ZipInfo(entry_path, date_time=datetime.now().timetuple()[:6])
+    info = zipfile.ZipInfo(entry_path, date_time=datetime.now(UTC).astimezone().replace(tzinfo=None).timetuple()[:6])
     info.compress_type = zipfile.ZIP_STORED
     return info
 
@@ -84,7 +86,7 @@ async def export_courses_batch(
 
     # Phase 1: Validate access and load all DB data on the main thread
     courses_to_export = []
-    org: Optional[Organization] = None
+    org: Organization | None = None
 
     for course_uuid in course_uuids:
         statement = select(Course).where(Course.course_uuid == course_uuid)
@@ -97,6 +99,7 @@ async def export_courses_batch(
             )
 
         await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+        await forbid_private_journey_transfer(course, db_session)
 
         if org is None:
             org_statement = select(Organization).where(Organization.id == course.org_id)
@@ -201,6 +204,8 @@ async def _load_course_export_data(
         }
         activities = []
         for activity, ca in activities_by_chapter.get(chapter.id, []):
+            if is_private_journey(activity.extra_metadata):
+                raise HTTPException(status_code=403, detail="Private journey requires controlled package transfer")
             activity_dict = {
                 "activity_uuid": activity.activity_uuid,
                 "name": activity.name,
@@ -317,7 +322,7 @@ def _build_export_zip(
             manifest = ExportManifest(
                 version="1.0.0",
                 format="learnhouse-course-export",
-                created_at=datetime.now().isoformat(),
+                created_at=datetime.now(UTC).astimezone().replace(tzinfo=None).isoformat(),
                 courses=manifest_courses,
             )
 

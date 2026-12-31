@@ -1,16 +1,16 @@
 """Router tests for src/routers/content_files.py."""
 
-from types import SimpleNamespace
 import urllib.parse
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-
 from src.core.events.database import get_db_session
+from src.db.courses.activities import Activity, ActivitySubTypeEnum, ActivityTypeEnum
 from src.db.courses.courses import Course
 from src.db.podcasts.podcasts import Podcast
-from src.db.users import APITokenUser, AnonymousUser, PublicUser
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
 from src.routers import content_files
 from src.routers.content_files import router as content_files_router
 from src.security.auth import get_current_user
@@ -88,6 +88,12 @@ class _PathTrigger(str):
         if old == "\\" and new == "/":
             return "safe../path"
         return super().replace(old, new, count)
+
+
+def _file_activity(course, uid):
+    return Activity(name="File fixture", activity_uuid=uid, course_id=course.id, org_id=course.org_id,
+                    activity_type=ActivityTypeEnum.TYPE_VIDEO, activity_sub_type=ActivitySubTypeEnum.SUBTYPE_VIDEO_HOSTED,
+                    published=True, creation_date="2024-01-01", update_date="2024-01-01")
 
 
 class TestContentFilesRouter:
@@ -168,6 +174,9 @@ class TestContentFilesRouter:
         db.add(private_podcast)
         db.add(public_podcast)
         await db.commit()
+        db.add(_file_activity(private_course, "activity_private"))
+        db.add(_file_activity(public_course, "activity_public"))
+        await db.commit()
 
         outsider = PublicUser(
             id=99,
@@ -180,21 +189,21 @@ class TestContentFilesRouter:
 
         with pytest.raises(Exception) as not_found:
             await content_files._check_content_access(
-                "orgs/%s/courses/missing/activities/a/video.mp4" % org.org_uuid,
+                f"orgs/{org.org_uuid}/courses/missing/activities/a/video.mp4",
                 admin_user,
                 db,
             )
         assert not_found.value.status_code == 403
 
         await content_files._check_content_access(
-            f"orgs/{org.org_uuid}/courses/{public_course.course_uuid}/activities/a/video.mp4",
+            f"orgs/{org.org_uuid}/courses/{public_course.course_uuid}/activities/activity_public/video.mp4",
             AnonymousUser(),
             db,
         )
 
         with pytest.raises(Exception) as anon_private_course:
             await content_files._check_content_access(
-                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/a/video.mp4",
+                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/activity_private/video.mp4",
                 AnonymousUser(),
                 db,
             )
@@ -202,28 +211,28 @@ class TestContentFilesRouter:
 
         with pytest.raises(Exception) as wrong_org_token:
             await content_files._check_content_access(
-                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/a/video.mp4",
+                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/activity_private/video.mp4",
                 APITokenUser(org_id=org.id + 1),
                 db,
             )
         assert wrong_org_token.value.status_code == 403
 
         await content_files._check_content_access(
-            f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/a/video.mp4",
+            f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/activity_private/video.mp4",
             APITokenUser(org_id=org.id),
             db,
         )
 
         with pytest.raises(Exception) as no_membership_course:
             await content_files._check_content_access(
-                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/a/video.mp4",
+                f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/activity_private/video.mp4",
                 outsider,
                 db,
             )
         assert no_membership_course.value.status_code == 403
 
         await content_files._check_content_access(
-            f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/a/video.mp4",
+            f"orgs/{org.org_uuid}/courses/{private_course.course_uuid}/activities/activity_private/video.mp4",
             admin_user,
             db,
         )
@@ -447,7 +456,7 @@ class TestContentFilesRouter:
     async def test_storage_head_errors_return_502(self, client):
         class _BrokenS3Client:
             def head_object(self, Bucket, Key):
-                raise Exception("boom")
+                raise RuntimeError("boom")
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(content_files, "get_storage_client", lambda: _BrokenS3Client())
@@ -477,6 +486,8 @@ class TestContentFilesRouter:
         )
         db.add(course)
         await db.commit()
+        db.add(_file_activity(course, "activity_x"))
+        await db.commit()
 
         from src.routers import content_files
 
@@ -495,3 +506,12 @@ class TestContentFilesRouter:
 
         assert anon_response.status_code == 401
         assert no_storage_response.status_code == 500
+
+
+async def test_orphan_and_cross_course_s3_files_denied_before_storage(client, db, org, course, activity, admin_user, monkeypatch):
+    monkeypatch.setattr(content_files, "get_storage_client", lambda: pytest.fail("orphan storage must not be queried"))
+    base = f"/content/orgs/{org.org_uuid}/courses/{course.course_uuid}/activities/"
+    for path in [base + "activity_orphan/video.mp4", f"/content/orgs/wrong_org/courses/{course.course_uuid}/activities/{activity.activity_uuid}/video.mp4"]:
+        for method in ["GET", "HEAD"]:
+            response = await client.request(method, path)
+            assert response.status_code == 403

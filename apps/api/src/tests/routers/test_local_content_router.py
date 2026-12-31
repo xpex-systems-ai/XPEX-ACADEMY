@@ -3,14 +3,14 @@
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException, FastAPI
+from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
-
 from src.core.events.database import get_db_session
+from src.db.courses.activities import Activity, ActivitySubTypeEnum, ActivityTypeEnum
 from src.db.courses.courses import Course
 from src.db.podcasts.podcasts import Podcast
 from src.db.user_organizations import UserOrganization
-from src.db.users import APITokenUser, AnonymousUser
+from src.db.users import AnonymousUser, APITokenUser
 from src.routers.local_content import router as local_content_router
 from src.security.auth import get_current_user
 
@@ -31,6 +31,12 @@ async def client(app):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
         yield c
+
+
+def _file_activity(course, uid):
+    return Activity(name="File fixture", activity_uuid=uid, course_id=course.id, org_id=course.org_id,
+                    activity_type=ActivityTypeEnum.TYPE_VIDEO, activity_sub_type=ActivitySubTypeEnum.SUBTYPE_VIDEO_HOSTED,
+                    published=True, creation_date="2024-01-01", update_date="2024-01-01")
 
 
 class TestLocalContentRouter:
@@ -78,6 +84,8 @@ class TestLocalContentRouter:
             update_date="2024-01-01",
         )
         db.add(course)
+        await db.commit()
+        db.add(_file_activity(course, "activity_x"))
         await db.commit()
 
         content_root = tmp_path / "content"
@@ -229,6 +237,9 @@ class TestLocalContentRouter:
             )
             db.add(private_course)
             await db.commit()
+            db.add(_file_activity(course, "activity_test"))
+            db.add(_file_activity(private_course, "activity_private_router"))
+            await db.commit()
 
             public_podcast = Podcast(
                 id=52,
@@ -282,7 +293,7 @@ class TestLocalContentRouter:
 
             assert (
                 await local_content._check_content_access(
-                    "orgs/org_test/courses/course_private_router/activities/activity_test/file.txt",
+                    "orgs/org_test/courses/course_private_router/activities/activity_private_router/file.txt",
                     APITokenUser(org_id=org.id, created_by_user_id=1),
                     db,
                 )
@@ -291,7 +302,7 @@ class TestLocalContentRouter:
 
             with pytest.raises(HTTPException) as token_course_exc:
                 await local_content._check_content_access(
-                    "orgs/org_test/courses/course_private_router/activities/activity_test/file.txt",
+                    "orgs/org_test/courses/course_private_router/activities/activity_private_router/file.txt",
                     APITokenUser(org_id=999, created_by_user_id=1),
                     db,
                 )
@@ -299,7 +310,7 @@ class TestLocalContentRouter:
 
             with pytest.raises(HTTPException) as anon_course_exc:
                 await local_content._check_content_access(
-                    "orgs/org_test/courses/course_private_router/activities/activity_test/file.txt",
+                    "orgs/org_test/courses/course_private_router/activities/activity_private_router/file.txt",
                     anonymous_user,
                     db,
                 )
@@ -342,7 +353,7 @@ class TestLocalContentRouter:
             assert podcast_member_exc.value.status_code == 403
 
             missing_response = await client.get(
-                "/content/orgs/org_test/courses/course_private_router/activities/activity_test/missing.txt"
+                "/content/orgs/org_test/courses/course_private_router/activities/activity_private_router/missing.txt"
             )
             invalid_response = await client.get("/content/%2E%2E/escape.txt")
             head_missing_response = await client.head(
@@ -356,3 +367,17 @@ class TestLocalContentRouter:
         assert invalid_response.status_code == 400
         assert head_missing_response.status_code == 404
         assert head_invalid_response.status_code == 400
+
+
+async def test_orphan_local_object_denied_even_if_bytes_exist(client, db, org, course, tmp_path, monkeypatch):
+    from src.routers import local_content
+
+    root = tmp_path / "content"
+    relative = f"orgs/{org.org_uuid}/courses/{course.course_uuid}/activities/activity_orphan/video.mp4"
+    orphan = root / relative
+    orphan.parent.mkdir(parents=True)
+    orphan.write_bytes(b"synthetic orphan")
+    monkeypatch.setattr(local_content, "CONTENT_DIR", root)
+    for method in ["GET", "HEAD"]:
+        response = await client.request(method, "/content/" + relative)
+        assert response.status_code == 403
