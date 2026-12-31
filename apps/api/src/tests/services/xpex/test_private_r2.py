@@ -107,8 +107,13 @@ def test_credentials_are_dedicated_and_required(monkeypatch):
 @pytest.mark.asyncio
 async def test_route_denies_unauthorized_and_serves_exact_registered_media(
         db, org, course, admin_user, regular_user, anonymous_user, mock_request, s3):
-    from src.db.courses.activities import ActivityTypeEnum, ActivitySubTypeEnum, ActivityLockType
     from datetime import UTC, datetime
+
+    from src.db.courses.activities import (
+        ActivityLockType,
+        ActivitySubTypeEnum,
+        ActivityTypeEnum,
+    )
 
     now = datetime.now(UTC).isoformat()
     course.public = False
@@ -150,6 +155,7 @@ async def test_approved_package_stages_private_objects_without_global_redirect(
         db, org, course, chapter, admin_user, s3, monkeypatch):
     import os
     from pathlib import Path
+
     from src.services.xpex import module_stage
 
     package_path = os.getenv("XPEX_M01_TEST_PACKAGE")

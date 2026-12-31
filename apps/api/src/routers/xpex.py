@@ -3,13 +3,18 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from src.core.events.database import get_db_session
 from src.db.courses.activities import Activity
 from src.db.courses.courses import Course
 from src.db.organizations import Organization
-from src.core.events.database import get_db_session
 from src.db.users import PublicUser
 from src.security.api_token_utils import get_authenticated_non_api_token_user
 from src.security.auth import get_current_user
+from src.security.rbac.resource_access import (
+    AccessAction,
+    AccessContext,
+    ResourceAccessChecker,
+)
 from src.services.xpex.ai_gateway import AIGatewayHealth, get_ai_gateway_capabilities
 from src.services.xpex.course_factory import (
     FactoryRunResponse,
@@ -39,8 +44,12 @@ from src.services.xpex.launch_ops import (
 )
 from src.services.xpex.launch_readiness import get_launch_readiness
 from src.services.xpex.module_journey import journey_role, require_journey_access
-from src.services.xpex.private_r2 import BACKEND, ROLE_FILES, object_ref, serve_private_r2
-from src.security.rbac.resource_access import AccessAction, AccessContext, ResourceAccessChecker
+from src.services.xpex.private_r2 import (
+    BACKEND,
+    ROLE_FILES,
+    object_ref,
+    serve_private_r2,
+)
 from src.services.xpex.teacher_dashboard import get_teacher_dashboard
 from src.services.xpex.video_studio import (
     VideoBatchResponse,

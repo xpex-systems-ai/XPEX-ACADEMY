@@ -40,7 +40,11 @@ from src.services.courses.locks import is_org_admin
 from src.services.utils.upload_content import read_content
 from src.services.xpex.module_journey import JOURNEY_SCHEMA, ROLE_TYPES
 from src.services.xpex.private_r2 import (
-    BACKEND, dedicated_r2_enabled, get_private_r2_client, object_ref, readback_and_store,
+    BACKEND,
+    dedicated_r2_enabled,
+    get_private_r2_client,
+    object_ref,
+    readback_and_store,
 )
 from starlette.datastructures import Headers
 
