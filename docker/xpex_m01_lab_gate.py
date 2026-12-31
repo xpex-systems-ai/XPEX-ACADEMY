@@ -152,7 +152,8 @@ class GateHandler(BaseHTTPRequestHandler):
             stage_target()
             proc = subprocess.run(
                 ["/app/api/.venv/bin/python", "/app/xpex_m01_lab_inspect.py"],
-                cwd="/app/api", capture_output=True, timeout=40, check=False,
+                cwd="/app/api", env={**os.environ, "PYTHONPATH": "/app/api"},
+                capture_output=True, timeout=40, check=False,
             )
             if proc.returncode or len(proc.stdout) > 8192:
                 self.respond(409, b"INSPECTION_BLOCKED")
