@@ -1,0 +1,114 @@
+"""Loopback-only gate for the explicit M01 review deployment, not production."""
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+COOKIE = "xpex_m01_lab"
+TTL = 7200
+ENTER = "/__xpex_lab_enter"
+VERIFY = "/__xpex_lab_verify"
+PAGE = b"""<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XPeX Academy | Homologacao privada</title>
+<style>body{background:#090d17;color:#e9f2ff;font:16px system-ui;display:grid;place-items:center;min-height:96vh}main{width:min(88%,400px);border:1px solid #34435e;border-radius:20px;padding:28px}input,button{display:block;box-sizing:border-box;width:100%;padding:13px;margin-top:12px;border-radius:8px}button{background:#f4a33d;color:#080c15;font-weight:bold;border:0}small{color:#b9c3d6}</style>
+<main><small>XPeX SYSTEMS AI | ACESSO DE HOMOLOGACAO</small><h1>XPeX Academy</h1><p>Acesso exclusivo para revisao do Modulo 1.</p>
+<form action="/__xpex_lab_enter" method="post">
+<label for="code">Codigo de acesso</label><input id="code" name="code" type="password" required autocomplete="off" maxlength="128"><button>Entrar</button></form></main></html>"""
+
+
+def sign(key: str, value: str) -> str:
+    return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def make_cookie(key: str, timestamp: int | None = None) -> str:
+    expiry = (int(time.time()) if timestamp is None else timestamp) + TTL
+    value = f"{expiry}.{secrets.token_hex(12)}"
+    return f"{value}.{sign(key, value)}"
+
+
+def verify_cookie(key: str, value: str, timestamp: int | None = None) -> bool:
+    if len(value) > 150:
+        return False
+    now = int(time.time()) if timestamp is None else timestamp
+    try:
+        expiry, nonce, signature = value.split(".")
+        if not (now < int(expiry) <= now + TTL and len(nonce) == 24 and len(signature) == 64):
+            return False
+        return hmac.compare_digest(signature, sign(key, f"{expiry}.{nonce}"))
+    except (ValueError, TypeError):
+        return False
+
+
+class GateHandler(BaseHTTPRequestHandler):
+    key: str = ""
+
+    def log_message(self, format, *args):
+        # Do not log authorization, cookies, request bodies, or access codes.
+        return
+
+    def respond(self, status: int, body: bytes = b"", headers: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.path == ENTER:
+            self.respond(200, PAGE, {"Content-Type": "text/html; charset=utf-8"})
+        elif self.path == VERIFY:
+            try:
+                cookie = SimpleCookie()
+                cookie.load(self.headers.get("Cookie", ""))
+                token = cookie[COOKIE].value if COOKIE in cookie else ""
+                self.respond(204 if verify_cookie(self.key, token) else 403)
+            except Exception:  # noqa: BLE001 - malformed headers must deny access
+                self.respond(403)
+        else:
+            self.respond(404)
+
+    def do_POST(self) -> None:
+        if self.path != ENTER:
+            self.respond(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 512 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                self.respond(400)
+                return
+            form = parse_qs(self.rfile.read(length).decode("utf-8"), max_num_fields=2)
+            supplied = form.get("code", [""])[0]
+        except (ValueError, UnicodeError):
+            self.respond(400)
+            return
+        if not hmac.compare_digest(supplied.encode(), self.key.encode()):
+            self.respond(403, b"Codigo invalido. Volte e tente novamente.")
+            return
+        value = make_cookie(self.key)
+        self.respond(303, headers={
+            "Location": "/",
+            "Set-Cookie": f"{COOKIE}={value}; Max-Age={TTL}; Path=/; Secure; HttpOnly; SameSite=Strict",
+        })
+
+
+def main():
+    key = os.environ.get("XPEX_M01_LAB_GATE_KEY", "")
+    if len(key) < 32 or len(key) > 128 or not key.isascii():
+        raise SystemExit("XPEX_M01_LAB_GATE blocked: invalid configuration")
+    GateHandler.key = key
+    ThreadingHTTPServer(("127.0.0.1", 9444), GateHandler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
