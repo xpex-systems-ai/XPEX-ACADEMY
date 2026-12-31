@@ -29,7 +29,6 @@ from src.db.courses.assignments import (
     AssignmentUserSubmissionStatus,
     GradingTypeEnum,
 )
-from src.db.courses.certifications import CertificateUser, Certifications
 from src.db.courses.courses import Course
 from src.db.organizations import Organization
 from src.db.trail_runs import TrailRun
@@ -54,6 +53,8 @@ from src.services.courses.activities.uploads.tasks_ref_files import (
 )
 from src.services.courses.certifications import (
     check_course_completion_and_create_certificate,
+    lock_course_learner,
+    revoke_all_course_certificates,
     revoke_ineligible_course_certificates,
 )
 from src.services.trail.trail import check_trail_presence
@@ -2058,6 +2059,8 @@ async def create_assignment_submission(
             detail="Assignment deadline has passed",
         )
 
+    await lock_course_learner(int(submitter.id), int(course.id), db_session)
+
     # Check if the submission has already been made. A row in PENDING /
     # NOT_SUBMITTED state means the learner previously hit "Try again":
     # retry_assignment_submission left the row in place so the attempt
@@ -2452,10 +2455,22 @@ async def update_assignment_submission(
     # Check if user is an instructor/admin (has UPDATE permission)
     is_instructor = await _is_assignment_instructor(request, current_user, course.course_uuid, db_session)
 
+    await authorize_assignment_access(
+        request, db_session, current_user, course.course_uuid,
+        AccessAction.UPDATE if is_instructor else AccessAction.READ,
+    )
+    await lock_course_learner(user_id, int(course.id), db_session)
+    assignment_user_submission = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.user_id == user_id,
+            AssignmentUserSubmission.assignment_id == assignment.id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    if not assignment_user_submission:
+        raise HTTPException(status_code=404, detail="Assignment User Submission not found")
+
     reassigned = False
     if is_instructor:
-        # Instructors/admins can update any submission (e.g., for grading)
-        await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
         if assignment_user_submission_object.user_id not in (None, user_id):
             raise HTTPException(status_code=400, detail="Submission learner cannot be changed")
         # Preserve the existing instructor reassignment contract, but only within
@@ -2483,7 +2498,6 @@ async def update_assignment_submission(
             reassigned = True
     else:
         # Regular users need READ access and can only update their own submissions
-        await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
         if str(assignment_user_submission.user_id) != str(current_user.id):
             raise HTTPException(
                 status_code=403,
@@ -2567,6 +2581,16 @@ async def delete_assignment_submission(
     # RBAC check
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
 
+    await lock_course_learner(user_id, int(course.id), db_session)
+    assignment_user_submission = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.user_id == user_id,
+            AssignmentUserSubmission.assignment_id == assignment.id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    if not assignment_user_submission:
+        raise HTTPException(status_code=404, detail="Assignment User Submission not found")
+
     # Rejecting a submission means the student is no longer "done" with this
     # activity — reset the TrailStep so the activity is no longer complete,
     # clear the teacher-verification flag, and drop any stored grade string.
@@ -2590,18 +2614,7 @@ async def delete_assignment_submission(
     # now — the student can't hold a certificate while an assignment that
     # gated it is in a rejected state. A new certificate will be re-issued
     # automatically once the rework is accepted.
-    cert_statement = select(Certifications).where(
-        Certifications.course_id == course.id
-    )
-    certification = (await db_session.execute(cert_statement)).scalars().first()
-    if certification:
-        cert_user_statement = select(CertificateUser).where(
-            CertificateUser.user_id == user_id,
-            CertificateUser.certification_id == certification.id,
-        )
-        cert_user = (await db_session.execute(cert_user_statement)).scalars().first()
-        if cert_user:
-            await db_session.delete(cert_user)
+    await revoke_all_course_certificates(user_id, int(course.id), db_session)
 
     # Delete Assignment User Submission (so the student can create a new one)
     await db_session.delete(assignment_user_submission)
@@ -2657,6 +2670,8 @@ async def retry_assignment_submission(
     # Only READ permission is required: the student is rescheduling their
     # own work, not editing the assignment configuration.
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+
+    await lock_course_learner(int(current_user.id), int(course.id), db_session)
 
     # Row-level lock on the user's submission so two concurrent retries can't
     # both read attempt_number=N, pass the cap check, and increment to N+1 —
@@ -2734,18 +2749,7 @@ async def retry_assignment_submission(
     # Revoke any course certificate previously issued. If this assignment
     # was the final activity, a new certificate will be re-issued once the
     # retry attempt is graded and the course is again fully complete.
-    cert_statement = select(Certifications).where(
-        Certifications.course_id == course.id
-    )
-    certification = (await db_session.execute(cert_statement)).scalars().first()
-    if certification:
-        cert_user_statement = select(CertificateUser).where(
-            CertificateUser.user_id == int(current_user.id),
-            CertificateUser.certification_id == certification.id,
-        )
-        cert_user = (await db_session.execute(cert_user_statement)).scalars().first()
-        if cert_user:
-            await db_session.delete(cert_user)
+    await revoke_all_course_certificates(int(current_user.id), int(course.id), db_session)
 
     # Reset the submission row in place. Keeping the same uuid means
     # downstream consumers (analytics, webhooks) don't see a "new"
@@ -2795,6 +2799,21 @@ async def _apply_grade_and_finalize(
     path (READ permission, self-grading under teacher-configured auto_grading)
     can share one implementation.
     """
+    expected_attempt = int(assignment_user_submission.attempt_number or 1)
+    await lock_course_learner(user_id, int(course.id), db_session)
+    latest = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.id == assignment_user_submission.id,
+            AssignmentUserSubmission.assignment_id == assignment.id,
+            AssignmentUserSubmission.user_id == user_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    if latest is None or int(latest.attempt_number or 1) != expected_attempt:
+        raise HTTPException(status_code=409, detail="Submission attempt changed")
+    if auto_graded and latest.submission_status != AssignmentUserSubmissionStatus.SUBMITTED:
+        raise HTTPException(status_code=409, detail="Submission is no longer awaiting auto-grade")
+    assignment_user_submission = latest
+
     # Compute max_grade from the current task configuration
     tasks_statement = select(AssignmentTask).where(
         AssignmentTask.assignment_id == assignment.id
@@ -2929,6 +2948,8 @@ async def grade_assignment_submission(
 
     # SECURITY: Require course ownership or instructor role for grading
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
+
+    await lock_course_learner(user_id, int(course.id), db_session)
 
     # Check if assignment user submission exists
     statement = select(AssignmentUserSubmission).where(

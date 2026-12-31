@@ -1,0 +1,216 @@
+"""Opt-in tests using a disposable PostgreSQL service, never the Academy DB."""
+import asyncio
+import os
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlmodel import SQLModel, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from src.db.courses.activities import ActivitySubTypeEnum, ActivityTypeEnum
+from src.db.courses.assignments import (
+    Assignment,
+    AssignmentTask,
+    AssignmentTaskSubmission,
+    AssignmentTaskTypeEnum,
+    AssignmentUserSubmission,
+    AssignmentUserSubmissionStatus,
+    GradingTypeEnum,
+)
+from src.db.courses.certifications import CertificateUser, Certifications
+from src.db.courses.chapter_activities import ChapterActivity
+from src.db.courses.course_chapters import CourseChapter
+from src.db.roles import Role
+from src.db.trail_steps import TrailStep
+from src.db.user_organizations import UserOrganization
+from src.services.courses import certifications
+from src.services.courses.activities import assignments
+from src.tests.services.test_certifications_service import (
+    _create_certificate_user,
+    _create_certification,
+    _create_trail_complete_graph,
+)
+
+DSN = os.environ.get("XPEX_TEST_POSTGRES_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="isolated PostgreSQL lab not configured")
+
+
+@pytest.fixture
+async def engine():
+    url = make_url(DSN)
+    if (
+        url.drivername != "postgresql+asyncpg"
+        or url.host not in {"127.0.0.1", "localhost"}
+        or url.database != "xpex_certificate_lab"
+        or url.username != "lab"
+        or url.query
+    ):
+        pytest.fail("Refuse non-local or non-lab PostgreSQL DSN")
+    schema = "xpex_lab_" + uuid4().hex
+    bootstrap = create_async_engine(url)
+    async with bootstrap.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    eng = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+    models = (
+        CertificateUser, Certifications, Assignment, AssignmentTask,
+        AssignmentTaskSubmission, AssignmentUserSubmission, TrailStep,
+        ChapterActivity, CourseChapter, Role, UserOrganization,
+    )
+    tables = {model.__table__ for model in models}
+    while True:
+        expanded = tables | {fk.column.table for table in tables for fk in table.foreign_keys}
+        if expanded == tables:
+            break
+        tables = expanded
+    try:
+        async with eng.begin() as conn:
+            await conn.run_sync(lambda sync: SQLModel.metadata.create_all(sync, tables=list(tables)))
+        yield eng
+    finally:
+        await eng.dispose()
+        async with bootstrap.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await bootstrap.dispose()
+
+
+@pytest.fixture
+async def passed_exam(db, org, course, chapter, activity, regular_user):
+    activity.activity_type = ActivityTypeEnum.TYPE_ASSIGNMENT
+    activity.activity_sub_type = ActivitySubTypeEnum.SUBTYPE_ASSIGNMENT_ANY
+    db.add(activity)
+    cert = await _create_certification(db, course, cert_uuid="pg_cert")
+    await _create_trail_complete_graph(db, org, course, regular_user)
+    db.add(TrailStep(
+        complete=True, teacher_verified=False, grade="", data={}, trailrun_id=1,
+        trail_id=1, activity_id=activity.id, course_id=course.id,
+        org_id=org.id, user_id=regular_user.id, creation_date="2024-01-01",
+        update_date="2024-01-01",
+    ))
+    assignment = Assignment(
+        title="Test exam", description="", due_date="", published=True,
+        grading_type=GradingTypeEnum.PERCENTAGE, passing_score=70,
+        allow_retries=True, max_retries=3, org_id=org.id, course_id=course.id,
+        chapter_id=chapter.id, activity_id=activity.id, assignment_uuid="pg_assignment",
+    )
+    db.add(assignment)
+    await db.commit()
+    await db.refresh(assignment)
+    db.add(AssignmentTask(
+        title="Test task", description="", hint="", assignment_type=AssignmentTaskTypeEnum.QUIZ,
+        contents={}, max_grade_value=100, assignment_task_uuid="pg_task",
+        assignment_id=assignment.id, org_id=org.id, course_id=course.id,
+        chapter_id=chapter.id, activity_id=activity.id, creation_date="2024-01-01",
+        update_date="2024-01-01",
+    ))
+    db.add(AssignmentUserSubmission(
+        assignment_id=assignment.id, user_id=regular_user.id, grade=100,
+        submission_status=AssignmentUserSubmissionStatus.GRADED,
+        assignmentusersubmission_uuid="pg_submission", attempt_number=1,
+        creation_date="2024-01-01", update_date="2024-01-01",
+    ))
+    await db.commit()
+    return cert, assignment
+
+
+@pytest.mark.asyncio
+async def test_issue_racing_retry_final_state_revoked(
+    engine, db, course, regular_user, admin_user, mock_request, passed_exam,
+):
+    cert, assignment = passed_exam
+    # Other learner's historical certificate must not be removed.
+    await _create_certificate_user(db, cert, admin_user, cert_user_id=100)
+    # The fixture uses explicit cert PK 100, avoiding collisions with the
+    # auto sequence when the issue attempt creates a fresh row.
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    ready, release, retry_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    eligibility_fn = certifications._required_assessments_passed
+    lock_fn = certifications.lock_course_learner
+
+    async with factory() as issuer, factory() as retry_db:
+        async def checkpoint(user_id, course_id, session):
+            result = await eligibility_fn(user_id, course_id, session)
+            if session is issuer:
+                ready.set()
+                await asyncio.wait_for(release.wait(), 5)
+            return result
+
+        async def retry_lock(user_id, course_id, session):
+            retry_started.set()
+            return await lock_fn(user_id, course_id, session)
+
+        with (
+            patch.object(certifications, "_required_assessments_passed", checkpoint),
+            patch.object(assignments, "lock_course_learner", retry_lock),
+            patch.object(assignments, "check_resource_access", new_callable=AsyncMock),
+            patch.object(certifications, "track", new_callable=AsyncMock),
+            patch.object(certifications, "dispatch_webhooks", new_callable=AsyncMock),
+        ):
+            issue_task = asyncio.create_task(certifications.check_course_completion_and_create_certificate(
+                mock_request, regular_user.id, course.id, issuer,
+            ))
+            await asyncio.wait_for(ready.wait(), 5)
+            retry_task = asyncio.create_task(assignments.retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, retry_db,
+            ))
+            await asyncio.wait_for(retry_started.wait(), 5)
+            try:
+                done, _ = await asyncio.wait({retry_task}, timeout=0.2)
+                assert not done, "Retry must wait while issue holds learner/course lock"
+            finally:
+                release.set()
+            assert await asyncio.wait_for(issue_task, 5) is True
+            retry_result = await asyncio.wait_for(retry_task, 5)
+            assert retry_result["attempt_number"] == 2
+
+    async with factory() as verify:
+        links = (await verify.execute(select(CertificateUser))).scalars().all()
+        assert {link.user_id for link in links} == {admin_user.id}
+        submission = (await verify.execute(select(AssignmentUserSubmission))).scalars().one()
+        assert submission.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert submission.grade == 0
+
+
+@pytest.mark.asyncio
+async def test_parallel_issuance_creates_exactly_one(
+    engine, course, regular_user, mock_request, passed_exam,
+):
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def issue():
+        async with factory() as session:
+            return await certifications.check_course_completion_and_create_certificate(
+                mock_request, regular_user.id, course.id, session,
+            )
+
+    with (
+        patch.object(certifications, "track", new_callable=AsyncMock) as track,
+        patch.object(certifications, "dispatch_webhooks", new_callable=AsyncMock),
+    ):
+        results = await asyncio.wait_for(asyncio.gather(issue(), issue()), 10)
+        assert sorted(results) == [False, True]
+        assert track.await_count == 1
+    async with factory() as verify:
+        links = (await verify.execute(select(CertificateUser))).scalars().all()
+        assert len(links) == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_revokes_all_configurations_and_duplicates(
+    engine, db, org, course, regular_user, admin_user, mock_request, passed_exam,
+):
+    cert, assignment = passed_exam
+    another = await _create_certification(db, course, cert_id=2, cert_uuid="pg_cert_other")
+    await _create_certificate_user(db, cert, regular_user, cert_user_id=11, user_certification_uuid="PG-001")
+    await _create_certificate_user(db, cert, regular_user, cert_user_id=12, user_certification_uuid="PG-002")
+    await _create_certificate_user(db, another, regular_user, cert_user_id=13, user_certification_uuid="PG-003")
+    await _create_certificate_user(db, another, admin_user, cert_user_id=14, user_certification_uuid="PG-004")
+    with patch.object(assignments, "check_resource_access", new_callable=AsyncMock):
+        await assignments.retry_assignment_submission(mock_request, assignment.assignment_uuid, regular_user, db)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as verify:
+        links = (await verify.execute(select(CertificateUser))).scalars().all()
+        assert len(links) == 1
+        assert links[0].user_id == admin_user.id
