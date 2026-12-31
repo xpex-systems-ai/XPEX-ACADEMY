@@ -156,8 +156,59 @@ gate="""
         proxy_pass http://127.0.0.1:9000;
         proxy_set_header Host $host;
     }
+    # Import operations exist only in stage-only mode. Do not send them to Next.
+    location = /__xpex_lab_upload { return 403; }
+    location = /__xpex_lab_import { return 403; }
+    location = /__xpex_lab_inspect { return 403; }
+    location = /__xpex_lab_write_probe { return 403; }
 """
 p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+template.replace(anchor,anchor+"\n"+gate))
 PY
+# Only the explicit lab runtime uses a lean supervisor. Keep the upstream
+# startup/migration/disabled-job logic intact. No PM2/uv subprocess wrappers.
+python - <<'PY'
+from pathlib import Path
+import re
+nginx = Path("/etc/nginx/nginx.conf")
+text = nginx.read_text()
+text, count = re.subn(r"(?m)^worker_processes\s+auto;", "worker_processes 1;", text)
+if count != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: nginx worker anchor mismatch")
+nginx.write_text(text)
+p = Path("/app/start.sh")
+source = p.read_text()
+begin = "# Start services.\n"
+end = "# Historical Wave1 media canary"
+tail = "# Tail PM2 logs with proper formatting\npm2 logs --raw"
+if source.count(begin) != 1 or source.count(end) != 1 or source.count(tail) != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: supervisor anchors mismatch")
+start = source.index(begin)
+stop = source.index(end)
+if stop <= start:
+    raise SystemExit("XPEX_M01_LAB blocked: invalid supervisor anchors")
+lean = """# Start services under the isolated lab's lightweight shell supervisor.
+export MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 python /app/xpex_m01_lab_gate.py &
-exec sh /app/start.sh
+gate_pid=$!
+(cd /app/web && exec env PORT=8000 HOSTNAME=127.0.0.1 NODE_OPTIONS='--max-old-space-size=160 --max-semi-space-size=8' node server-wrapper.js) &
+web_pid=$!
+(cd /app/api && exec .venv/bin/uvicorn app:app --host 127.0.0.1 --port 9000 --workers 1 --timeout-keep-alive 5) &
+api_pid=$!
+nginx -g 'daemon off;' &
+nginx_pid=$!
+cleanup_lab() {
+    kill "$web_pid" "$api_pid" "$nginx_pid" "$gate_pid" 2>/dev/null || true
+    wait "$web_pid" "$api_pid" "$nginx_pid" "$gate_pid" 2>/dev/null || true
+}
+trap cleanup_lab EXIT
+trap 'exit 143' TERM INT
+echo "XPEX_M01_LAB lean supervisor: API, web, Nginx single worker"
+"""
+source = source[:start] + lean + source[stop:]
+source = source.replace(tail, """# Restart the isolated container if any required process exits.
+wait -n "$web_pid" "$api_pid" "$nginx_pid" "$gate_pid"
+echo "XPEX_M01_LAB required process exited; restarting"
+exit 1""")
+p.write_text(source)
+PY
+exec bash /app/start.sh
