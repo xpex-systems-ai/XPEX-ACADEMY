@@ -36,3 +36,8 @@ export function safeAuthReturnPath(target: string | null): string {
     return '/home'
   }
 }
+
+/** Exact public Pulse route. Every other /xpex path stays behind auth. */
+export function isPublicPulsePath(pathname: string): boolean {
+  return pathname === '/xpex/pulse/public'
+}

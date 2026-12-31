@@ -67,6 +67,8 @@ export interface PulseVideoItem extends PulseItem {
   category: 'videos'
   youtubeId: string
   channelName: string
+  /** True only after official YouTube status and audience checks. */
+  youtubeEmbedAllowed?: boolean
   durationLabel?: string
   viewsCountLabel?: string
   isFeatured?: boolean

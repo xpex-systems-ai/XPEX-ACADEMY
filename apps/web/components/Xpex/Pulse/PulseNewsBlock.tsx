@@ -6,15 +6,16 @@ import type { PulseNewsItem } from '@/types/pulse'
 interface PulseNewsBlockProps {
   items: PulseNewsItem[]
   label?: string
+  publicMode?: boolean
 }
 
-export function PulseNewsBlock({ items, label = 'Atualizado' }: PulseNewsBlockProps) {
+export function PulseNewsBlock({ items, label = 'Atualizado', publicMode = false }: PulseNewsBlockProps) {
   return (
-    <section className="pulse-news-panel" aria-label="Notícias Atualizadas do Mercado">
+    <section className="pulse-news-panel" aria-label={publicMode ? 'Notícias e fontes oficiais' : 'Notícias Atualizadas do Mercado'}>
       <div className="pulse-panel-header">
         <div className="pulse-panel-title-wrap">
           <span className="pulse-panel-accent-tag">FEED GLOBAL</span>
-          <h3 className="pulse-panel-title">NOTÍCIAS ATUALIZADAS</h3>
+          <h3 className="pulse-panel-title">{publicMode ? 'NOTÍCIAS E FONTES OFICIAIS' : 'NOTÍCIAS ATUALIZADAS'}</h3>
         </div>
         <span className="pulse-label-badge">{label}</span>
       </div>
@@ -24,7 +25,7 @@ export function PulseNewsBlock({ items, label = 'Atualizado' }: PulseNewsBlockPr
           <article key={news.id} className="pulse-news-item" tabIndex={0}>
             <div className="pulse-news-meta-top">
               <span className="pulse-news-source">{news.source || 'Fonte Especializada'}</span>
-              <span className="pulse-news-time">{news.publishedRelative || 'Hoje'}</span>
+              <span className="pulse-news-time">{news.publishedRelative || (publicMode ? 'Veja a fonte' : 'Hoje')}</span>
             </div>
 
             <h4 className="pulse-news-title">
@@ -45,7 +46,7 @@ export function PulseNewsBlock({ items, label = 'Atualizado' }: PulseNewsBlockPr
             <p className="pulse-news-snippet">{news.description}</p>
 
             <div className="pulse-news-footer">
-              <span className="pulse-news-readtime">⏱ {news.readTimeMinutes || 4} min de leitura</span>
+              {(!publicMode || news.readTimeMinutes) && <span className="pulse-news-readtime">⏱ {news.readTimeMinutes || 4} min de leitura</span>}
               {news.url && (
                 <a
                   href={news.url}
@@ -54,7 +55,7 @@ export function PulseNewsBlock({ items, label = 'Atualizado' }: PulseNewsBlockPr
                   className="pulse-news-read-more"
                   aria-label={`Ler notícia completa: ${news.title}`}
                 >
-                  Ler na íntegra ↗
+                  {publicMode ? 'Abrir fonte ↗' : 'Ler na íntegra ↗'}
                 </a>
               )}
             </div>
