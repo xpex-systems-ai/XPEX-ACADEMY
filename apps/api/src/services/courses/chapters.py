@@ -1,12 +1,10 @@
 from datetime import datetime
-from typing import List
 from uuid import uuid4
+
+from fastapi import HTTPException, Request, status
 from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from src.db.users import AnonymousUser, APITokenUser, PublicUser
-from src.security.auth import resolve_acting_user_id
-from src.db.courses.course_chapters import CourseChapter
 from src.db.courses.activities import Activity, ActivityRead
 from src.db.courses.chapter_activities import ChapterActivity
 from src.db.courses.chapters import (
@@ -16,15 +14,16 @@ from src.db.courses.chapters import (
     ChapterUpdate,
     ChapterUpdateOrder,
 )
+from src.db.courses.course_chapters import CourseChapter
 from src.db.courses.courses import Course
-from fastapi import HTTPException, status, Request
-from src.security.rbac import check_resource_access, AccessAction
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
+from src.security.auth import resolve_acting_user_id
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.courses.locks import (
     batch_accessible_restricted_uuids,
     is_locked_for_user,
     is_org_admin,
 )
-
 
 ####################################################
 # CRUD
@@ -56,8 +55,8 @@ async def create_chapter(
     # complete chapter object
     chapter.course_id = chapter_object.course_id
     chapter.chapter_uuid = f"chapter_{uuid4()}"
-    chapter.creation_date = str(datetime.now())
-    chapter.update_date = str(datetime.now())
+    chapter.creation_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
+    chapter.update_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
     chapter.org_id = course.org_id
 
     # Determine insertion order atomically to prevent duplicate order values
@@ -80,8 +79,8 @@ async def create_chapter(
         course_id=chapter.course_id,
         chapter_id=chapter.id,
         org_id=chapter.org_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
+        update_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
         order=to_be_used_order,
     )
 
@@ -174,7 +173,7 @@ async def update_chapter(
         if value is not None:
             setattr(chapter, var, value)
 
-    chapter.update_date = str(datetime.now())
+    chapter.update_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
 
     await db_session.commit()
     await db_session.refresh(chapter)
@@ -234,8 +233,8 @@ async def get_course_chapters(
     page: int = 1,
     limit: int = 10,
     slim: bool = False,
-    course: "Course | None" = None,
-) -> List[ChapterRead]:
+    course: Course | None = None,
+) -> list[ChapterRead]:
 
     # Skip the duplicate Course lookup when the caller (e.g. get_course_meta)
     # already has the course in hand.
@@ -376,8 +375,8 @@ async def get_course_chapters(
 
 
 async def _apply_locks_to_chapters(
-    chapters: List[ChapterRead],
-    course: "Course | None",
+    chapters: list[ChapterRead],
+    course: Course | None,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
 ) -> None:
@@ -450,6 +449,11 @@ async def _apply_locks_to_chapters(
                     accessible_restricted_uuids=accessible,
                     is_admin=admin,
                 )
+            from src.services.xpex.module_journey import require_journey_access
+            try:
+                await require_journey_access(activity, course, current_user, db_session)
+            except HTTPException:
+                activity_locked = True
             activity.is_locked = activity_locked
             if activity_locked:
                 activity.content = {}
@@ -476,67 +480,29 @@ async def DEPRECEATED_get_course_chapters(
     # RBAC check
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
 
-    chapters_in_db = await get_course_chapters(request, course.id, db_session, current_user)  # type: ignore
-
-    # activities
-
-    # chapters
+    chapters_in_db = await get_course_chapters(
+        request, course.id, db_session, current_user, with_unpublished_activities=False
+    )
     chapters = {}
-
-    for chapter in chapters_in_db:
-        chapter_activityIds = []
-
-        for activity in chapter.activities:
-            chapter_activityIds.append(activity.activity_uuid)
-
-        chapters[chapter.chapter_uuid] = {
-            "uuid": chapter.chapter_uuid,
-            "id": chapter.id,
-            "name": chapter.name,
-            "activityIds": chapter_activityIds,
-        }
-
-    # activities
     activities_list = {}
-    statement = (
-        select(Activity)
-        .join(ChapterActivity, ChapterActivity.activity_id == Activity.id) # type: ignore
-        .where(ChapterActivity.activity_id == Activity.id)
-        .group_by(Activity.id) # type: ignore
-    )
-    activities_in_db = (await db_session.execute(statement)).scalars().all()
-
-    for activity in activities_in_db:
-        activities_list[activity.activity_uuid] = {
-            "uuid": activity.activity_uuid,
-            "id": activity.id,
-            "name": activity.name,
-            "type": activity.activity_type,
-            "content": activity.content,
-        }
-
-    # get chapter order
-    statement = (
-        select(Chapter)
-        .join(CourseChapter, CourseChapter.chapter_id == Chapter.id) # type: ignore
-        .where(CourseChapter.chapter_id == Chapter.id)
-        .group_by(Chapter.id, CourseChapter.order) # type: ignore
-        .order_by(CourseChapter.order) # type: ignore
-    )
-    chapters_in_db = (await db_session.execute(statement)).scalars().all()
-
-    chapterOrder = []
-
+    chapter_order = []
     for chapter in chapters_in_db:
-        chapterOrder.append(chapter.chapter_uuid)
-
-    final = {
-        "chapters": chapters,
-        "chapterOrder": chapterOrder,
-        "activities": activities_list,
-    }
-
-    return final
+        chapter_order.append(chapter.chapter_uuid)
+        chapter_activity_ids = []
+        for activity in chapter.activities:
+            if activity.is_locked:
+                continue
+            chapter_activity_ids.append(activity.activity_uuid)
+            activities_list[activity.activity_uuid] = {
+                "uuid": activity.activity_uuid, "id": activity.id,
+                "name": activity.name, "type": activity.activity_type,
+                "content": activity.content,
+            }
+        chapters[chapter.chapter_uuid] = {
+            "uuid": chapter.chapter_uuid, "id": chapter.id,
+            "name": chapter.name, "activityIds": chapter_activity_ids,
+        }
+    return {"chapters": chapters, "chapterOrder": chapter_order, "activities": activities_list}
 
 
 async def reorder_chapters_and_activities(
@@ -602,8 +568,8 @@ async def reorder_chapters_and_activities(
                 chapter_id=chapter_order.chapter_id,
                 course_id=course.id, # type: ignore
                 org_id=course.org_id,
-                creation_date=str(datetime.now()),
-                update_date=str(datetime.now()),
+                creation_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
+                update_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
                 order=index,
             )
             db_session.add(course_chapter)
@@ -681,8 +647,8 @@ async def reorder_chapters_and_activities(
                     activity_id=activity_order.activity_id,
                     org_id=course.org_id,
                     course_id=course.id, # type: ignore
-                    creation_date=str(datetime.now()),
-                    update_date=str(datetime.now()),
+                    creation_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
+                    update_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
                     order=index,
                 )
                 db_session.add(chapter_activity)

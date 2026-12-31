@@ -1,0 +1,93 @@
+"""Allowlisted metadata contract for the native XPeX module journey.
+
+No assessment answers, storage keys, or arbitrary metadata enter the dashboard.
+A module is rendered as a guided journey only when every role is available.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+JOURNEY_SCHEMA = "xpex.module-journey.v1"
+ROLE_TYPES: dict[str, tuple[str, str | None]] = {
+    "diagnostico": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
+    "aula": ("TYPE_VIDEO", "SUBTYPE_VIDEO_HOSTED"),
+    "apostila": ("TYPE_DOCUMENT", "SUBTYPE_DOCUMENT_PDF"),
+    "mapa": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
+    "flashcards": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
+    "laboratorio": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
+    "quiz": ("TYPE_DYNAMIC", "SUBTYPE_DYNAMIC_PAGE"),
+    "avaliacao": ("TYPE_ASSIGNMENT", "SUBTYPE_ASSIGNMENT_ANY"),
+    "projeto": ("TYPE_ASSIGNMENT", "SUBTYPE_ASSIGNMENT_ANY"),
+}
+
+
+def journey_role(metadata: Any, activity_type: Any, activity_sub_type: Any) -> str | None:
+    """Return a single validated role, never the raw metadata."""
+    if not isinstance(metadata, dict):
+        return None
+    journey = metadata.get("xpex_journey")
+    if not isinstance(journey, dict) or journey.get("schema") != JOURNEY_SCHEMA:
+        return None
+    role = journey.get("role")
+    if not isinstance(role, str) or role not in ROLE_TYPES:
+        return None
+    expected = ROLE_TYPES[role]
+    actual = (
+        getattr(activity_type, "value", activity_type),
+        getattr(activity_sub_type, "value", activity_sub_type),
+    )
+    return role if actual == expected else None
+
+
+async def require_journey_access(activity, course, current_user, db_session) -> None:
+    """Fail closed for tagged courseware; keep legacy content behavior unchanged."""
+    from fastapi import HTTPException
+    from sqlmodel import select
+    from src.db.trail_runs import StatusEnum, TrailRun
+    from src.db.users import AnonymousUser, APITokenUser
+    from src.services.courses.locks import is_org_admin
+
+    metadata = activity.extra_metadata
+    if not isinstance(metadata, dict) or "xpex_journey" not in metadata:
+        return
+    if (
+        journey_role(metadata, activity.activity_type, activity.activity_sub_type) is None
+        or activity.org_id != course.org_id
+        or activity.course_id != course.id
+        or course.public
+    ):
+        raise HTTPException(status_code=403, detail="Private journey content is not available")
+    if isinstance(current_user, (AnonymousUser, APITokenUser)) or not getattr(current_user, "id", None):
+        raise HTTPException(status_code=403, detail="Private journey membership required")
+    if await is_org_admin(current_user.id, course.org_id, db_session):
+        return
+    if not activity.published or not course.published:
+        raise HTTPException(status_code=403, detail="Private journey content is not published")
+    run = (await db_session.execute(select(TrailRun).where(
+        TrailRun.course_id == course.id,
+        TrailRun.org_id == course.org_id,
+        TrailRun.user_id == current_user.id,
+        TrailRun.status != StatusEnum.STATUS_CANCELLED,
+    ))).scalars().first()
+    if run is None:
+        raise HTTPException(status_code=403, detail="Private journey enrollment required")
+
+
+async def require_journey_file_access(parts, course, current_user, db_session) -> None:
+    """Guard native file routes at the actual course/activity identity."""
+    from fastapi import HTTPException
+    from sqlmodel import select
+    from src.db.courses.activities import Activity
+    from src.db.organizations import Organization
+
+    if len(parts) < 6:
+        return
+    activity = (await db_session.execute(
+        select(Activity).where(Activity.activity_uuid == parts[5])
+    )).scalars().first()
+    if activity is None or not isinstance(activity.extra_metadata, dict) or "xpex_journey" not in activity.extra_metadata:
+        return
+    org = (await db_session.execute(select(Organization).where(Organization.id == course.org_id))).scalars().first()
+    if org is None or org.org_uuid != parts[1]:
+        raise HTTPException(status_code=403, detail="Private journey organization mismatch")
+    await require_journey_access(activity, course, current_user, db_session)

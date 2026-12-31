@@ -12,35 +12,40 @@ import asyncio
 import os
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Path
-from fastapi.responses import StreamingResponse, Response, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
-from src.db.courses.courses import Course
-from src.db.courses.activities import Activity
-from src.db.podcasts.podcasts import Podcast
-from src.db.podcasts.episodes import PodcastEpisode
-from src.db.users import AnonymousUser, PublicUser, APITokenUser
 from src.core.events.database import get_db_session
+from src.db.courses.activities import Activity
+from src.db.courses.courses import Course
+from src.db.podcasts.episodes import PodcastEpisode
+from src.db.podcasts.podcasts import Podcast
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
 from src.security.auth import get_current_user
-from src.security.rbac.resource_access import ResourceAccessChecker, AccessAction, AccessContext
+from src.security.rbac.resource_access import (
+    AccessAction,
+    AccessContext,
+    ResourceAccessChecker,
+)
 from src.services.courses.transfer.storage_utils import (
-    is_s3_enabled,
     generate_presigned_get_url,
+    is_s3_enabled,
     read_file_content,
 )
-from src.services.utils.video_streaming import (
-    stream_video_file,
-    parse_range_header,
-    is_range_unsatisfiable,
-    get_file_info,
-    validate_video_path,
-    CHUNK_SIZE,
-)
 from src.services.utils.hls_playlist import rewrite_playlist
+from src.services.utils.video_streaming import (
+    CHUNK_SIZE,
+    get_file_info,
+    is_range_unsatisfiable,
+    parse_range_header,
+    stream_video_file,
+    validate_video_path,
+)
 
 router = APIRouter()
+_AUTH_DEP = Depends(get_current_user)
+_DB_DEP = Depends(get_db_session)
 
 # Base content directory
 CONTENT_DIR = "content"
@@ -137,6 +142,9 @@ async def _verify_course_activity_access(
     if not course or course.course_uuid != course_uuid:
         raise HTTPException(status_code=404, detail="Course not found or activity doesn't belong to course")
 
+    from src.services.xpex.module_journey import require_journey_access
+    await require_journey_access(activity, course, current_user, db_session)
+
     # RBAC check - verify user can read this course
     checker = ResourceAccessChecker(request, db_session, current_user)
     decision = await checker.check_access(course_uuid, AccessAction.READ, AccessContext.PUBLIC_VIEW)
@@ -198,8 +206,8 @@ async def stream_activity_video(
     course_uuid: str = Path(..., description="Course UUID"),
     activity_uuid: str = Path(..., description="Activity UUID"),
     filename: str = Path(..., description="Video filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Stream a video file for an activity with proper Range request support.
@@ -262,7 +270,7 @@ async def stream_activity_video(
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Type": mime_type,
-        "Cache-Control": "public, max-age=86400",  # Cache for 24 hours
+        "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",  # Cache for 24 hours
         "X-Content-Type-Options": "nosniff",
     }
 
@@ -312,8 +320,8 @@ async def stream_activity_hls(
     course_uuid: str = Path(..., description="Course UUID"),
     activity_uuid: str = Path(..., description="Activity UUID"),
     hls_path: str = Path(..., description="HLS asset path (e.g. master.m3u8)"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Serve HLS playlists (rewriting segment URLs to presigned R2 URLs) and, in
@@ -379,7 +387,7 @@ async def stream_activity_hls(
         content=raw,
         media_type=_HLS_MIME.get(ext, "application/octet-stream"),
         headers={
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -407,8 +415,8 @@ async def stream_block_hls(
     activity_uuid: str = Path(..., description="Activity UUID"),
     block_uuid: str = Path(..., description="Block UUID"),
     hls_path: str = Path(..., description="HLS asset path (e.g. master.m3u8)"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """Serve a video block's HLS assets. RBAC runs before any content/URL signing."""
     await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
@@ -462,7 +470,7 @@ async def stream_block_hls(
     return Response(
         content=raw,
         media_type=_HLS_MIME.get(ext, "application/octet-stream"),
-        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
+        headers={"Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -491,8 +499,8 @@ async def stream_activity_captions(
     course_uuid: str = Path(..., description="Course UUID"),
     activity_uuid: str = Path(..., description="Activity UUID"),
     lang: str = Path(..., description="Caption language code (e.g. en, fr, es-419)"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """Serve a WebVTT caption track. RBAC runs before any content is read."""
     await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
@@ -533,8 +541,8 @@ async def stream_block_audio(
     activity_uuid: str = Path(..., description="Activity UUID"),
     block_uuid: str = Path(..., description="Block UUID"),
     filename: str = Path(..., description="Audio filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Stream an audio file from an audio block with proper Range request support.
@@ -594,7 +602,7 @@ async def stream_block_audio(
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Type": mime_type,
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
         "X-Content-Type-Options": "nosniff",
     }
 
@@ -636,8 +644,8 @@ async def head_block_audio(
     activity_uuid: str = Path(..., description="Activity UUID"),
     block_uuid: str = Path(..., description="Block UUID"),
     filename: str = Path(..., description="Audio filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     HEAD request for block audio - returns metadata without body.
@@ -675,7 +683,7 @@ async def head_block_audio(
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Type": mime_type,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
         },
     )
 
@@ -698,8 +706,8 @@ async def stream_block_video(
     activity_uuid: str = Path(..., description="Activity UUID"),
     block_uuid: str = Path(..., description="Block UUID"),
     filename: str = Path(..., description="Video filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Stream a video file from a video block with proper Range request support.
@@ -765,7 +773,7 @@ async def stream_block_video(
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Type": mime_type,
-        "Cache-Control": "public, max-age=86400",  # Cache for 24 hours
+        "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",  # Cache for 24 hours
         "X-Content-Type-Options": "nosniff",
     }
 
@@ -808,8 +816,8 @@ async def head_activity_video(
     course_uuid: str = Path(..., description="Course UUID"),
     activity_uuid: str = Path(..., description="Activity UUID"),
     filename: str = Path(..., description="Video filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     HEAD request for activity video - returns metadata without body.
@@ -848,7 +856,7 @@ async def head_activity_video(
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Type": mime_type,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
         },
     )
 
@@ -870,8 +878,8 @@ async def head_block_video(
     activity_uuid: str = Path(..., description="Activity UUID"),
     block_uuid: str = Path(..., description="Block UUID"),
     filename: str = Path(..., description="Video filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     HEAD request for block video - returns metadata without body.
@@ -913,7 +921,7 @@ async def head_block_video(
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Type": mime_type,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
         },
     )
 
@@ -935,8 +943,8 @@ async def stream_podcast_audio(
     podcast_uuid: str = Path(..., description="Podcast UUID"),
     episode_uuid: str = Path(..., description="Episode UUID"),
     filename: str = Path(..., description="Audio filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     Stream an audio file for a podcast episode with proper Range request support.
@@ -999,7 +1007,7 @@ async def stream_podcast_audio(
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Type": mime_type,
-        "Cache-Control": "public, max-age=86400",  # Cache for 24 hours
+        "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",  # Cache for 24 hours
         "X-Content-Type-Options": "nosniff",
     }
 
@@ -1042,8 +1050,8 @@ async def head_podcast_audio(
     podcast_uuid: str = Path(..., description="Podcast UUID"),
     episode_uuid: str = Path(..., description="Episode UUID"),
     filename: str = Path(..., description="Audio filename"),
-    current_user: PublicUser | AnonymousUser | APITokenUser = Depends(get_current_user),
-    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | AnonymousUser | APITokenUser = _AUTH_DEP,
+    db_session: AsyncSession = _DB_DEP,
 ):
     """
     HEAD request for podcast audio - returns metadata without body.
@@ -1082,6 +1090,6 @@ async def head_podcast_audio(
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Type": mime_type,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=86400" if isinstance(current_user, AnonymousUser) else "private, no-store",
         },
     )

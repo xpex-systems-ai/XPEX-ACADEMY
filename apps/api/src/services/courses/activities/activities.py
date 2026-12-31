@@ -1,30 +1,35 @@
+import asyncio
+import logging
+from datetime import datetime
+from uuid import uuid4
+
+from fastapi import HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from src.db.courses.courses import Course
-from src.db.courses.chapters import Chapter
-from src.db.courses.activities import ActivityCreate, Activity, ActivityRead, ActivityUpdate
+from src.core.ee_hooks import check_ee_activity_paid_access
+from src.db.courses.activities import (
+    Activity,
+    ActivityCreate,
+    ActivityRead,
+    ActivityUpdate,
+)
 from src.db.courses.chapter_activities import ChapterActivity
-from src.db.organizations import Organization, OrganizationRead
+from src.db.courses.chapters import Chapter
+from src.db.courses.courses import Course
 from src.db.organization_config import OrganizationConfig
+from src.db.organizations import Organization, OrganizationRead
 from src.db.users import AnonymousUser, PublicUser, User
 from src.security.auth import resolve_acting_user_id
-from fastapi import HTTPException, Request
-from pydantic import BaseModel
-from uuid import uuid4
-from datetime import datetime
-
-import asyncio
-import logging
-
-from src.core.ee_hooks import check_ee_activity_paid_access
-from src.security.rbac import check_resource_access, AccessAction
+from src.security.rbac import AccessAction, check_resource_access
 from src.services.courses.activities.versioning import create_activity_version
 from src.services.courses.locks import (
     batch_accessible_restricted_uuids,
     is_locked_for_user,
     is_org_admin,
 )
+from src.services.xpex.module_journey import require_journey_access
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +76,8 @@ async def create_activity(
     activity = Activity(**activity_object.model_dump())
 
     activity.activity_uuid = str(f"activity_{uuid4()}")
-    activity.creation_date = str(datetime.now())
-    activity.update_date = str(datetime.now())
+    activity.creation_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
+    activity.update_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
     activity.org_id = chapter.org_id
     activity.course_id = chapter.course_id
 
@@ -100,8 +105,8 @@ async def create_activity(
         activity_id=activity.id,
         course_id=chapter.course_id,
         org_id=chapter.org_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
+        update_date=str(datetime.now()),  # noqa: DTZ005 - preserve legacy timestamp format
         order=to_be_used_order,
     )
 
@@ -138,6 +143,8 @@ async def get_activity(
 
     # RBAC check
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
+
+    await require_journey_access(activity, course, current_user, db_session)
 
     # Paid access check (via EE hook with fallback to True if EE not available)
     has_paid_access = await check_ee_activity_paid_access(
@@ -208,6 +215,7 @@ async def get_editor_bootstrap(
     await check_resource_access(
         request, db_session, current_user, course.course_uuid, AccessAction.READ
     )
+    await require_journey_access(activity, course, current_user, db_session)
 
     has_paid_access = await check_ee_activity_paid_access(
         request=request,
@@ -353,6 +361,7 @@ async def get_activityby_id(
     # RBAC check
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
 
+    await require_journey_access(activity, course, current_user, db_session)
     return ActivityRead.model_validate(activity)
 
 
@@ -405,7 +414,7 @@ async def update_activity(
         setattr(activity, field, value)
 
     # Update the update_date timestamp
-    activity.update_date = str(datetime.now())
+    activity.update_date = str(datetime.now())  # noqa: DTZ005 - preserve legacy timestamp format
 
     # Mark content as modified if it was updated (important for JSON fields)
     if 'content' in update_data:
@@ -442,7 +451,7 @@ async def _trigger_course_embedding(course_id: int, org_id: int) -> None:
                 logger.warning("Skipping embedding for deleted course %d", course_id)
                 return
             await embed_course_content(course_id, org_id, session)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - existing noncritical embedding fallback
         logger.warning("Background embedding update failed (non-critical): %s", e)
 
 
@@ -531,7 +540,11 @@ async def get_activities(
             detail="No published activities found",
         )
 
-    _, chapter, course = results[0]
+    _, _chapter, course = results[0]
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.READ)
 
-    return [ActivityRead.model_validate(activity) for activity, _, _ in results]
+    allowed = []
+    for activity, _, activity_course in results:
+        await require_journey_access(activity, activity_course, current_user, db_session)
+        allowed.append(ActivityRead.model_validate(activity))
+    return allowed
