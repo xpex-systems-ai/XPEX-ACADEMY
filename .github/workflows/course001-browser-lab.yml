@@ -42,12 +42,16 @@ jobs:
             learnhouse-app:
               image: xpex-course001-browser:lab
               pull_policy: never
+              environment:
+                LEARNHOUSE_LOCAL_DEVELOPMENT: "true"
           COMPOSE
           docker compose up -d
           cid="$(docker compose ps -q learnhouse-app)"
           test "$(docker inspect --format '{{.Image}}' "$cid")" = "$(docker image inspect --format '{{.Id}}' xpex-course001-browser:lab)"
           for i in $(seq 1 150); do
-            if curl -fsS http://localhost:8080/api/v1/health >/dev/null && curl -fsS http://localhost:8080/api/v1/orgs/slug/default >/dev/null; then exit 0; fi
+            if curl -fsS http://localhost:8080/api/v1/health >/dev/null && curl -fsS http://localhost:8080/api/v1/orgs/slug/default >/dev/null; then
+              if curl -fsS http://localhost:8080/api/readiness/backend; then exit 0; fi
+            fi
             sleep 3
           done
           docker compose ps
