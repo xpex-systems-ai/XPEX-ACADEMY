@@ -1471,6 +1471,21 @@ def _assert_expected_attempt(
     return current
 
 
+async def _canonical_attempt(
+    assignment_id: int, learner_id: int, db_session: AsyncSession,
+) -> AssignmentUserSubmission | None:
+    """Fail closed on historical duplicate rows; never pick a random grade."""
+    rows = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.assignment_id == assignment_id,
+            AssignmentUserSubmission.user_id == learner_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().all()
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="Ambiguous assignment submission")
+    return rows[0] if rows else None
+
+
 async def _locked_task_attempt(
     assignment: Assignment,
     course: Course,
@@ -1482,15 +1497,7 @@ async def _locked_task_attempt(
 ) -> AssignmentUserSubmission | None:
     """Protect a task write under the same lock used by grading and retry."""
     await lock_course_learner(learner_id, int(course.id), db_session)
-    submissions = (await db_session.execute(
-        select(AssignmentUserSubmission).where(
-            AssignmentUserSubmission.assignment_id == assignment.id,
-            AssignmentUserSubmission.user_id == learner_id,
-        ).execution_options(populate_existing=True)
-    )).scalars().all()
-    if len(submissions) > 1:
-        raise HTTPException(status_code=409, detail="Ambiguous assignment submission")
-    submission = submissions[0] if submissions else None
+    submission = await _canonical_attempt(int(assignment.id), learner_id, db_session)
     _assert_expected_attempt(submission, expected_attempt_number)
     if not instructor and submission and submission.submission_status not in (
         AssignmentUserSubmissionStatus.PENDING,
@@ -2184,12 +2191,7 @@ async def create_assignment_submission(
     # counter survives, but cleared everything else. Treat that as a
     # fresh-submission slot — flip status to SUBMITTED and reuse the row
     # — instead of erroring out on the existing row.
-    statement = select(AssignmentUserSubmission).where(
-        AssignmentUserSubmission.assignment_id == assignment.id,
-        AssignmentUserSubmission.user_id == submitter.id,
-    )
-
-    assignment_user_submission = (await db_session.execute(statement)).scalars().first()
+    assignment_user_submission = await _canonical_attempt(int(assignment.id), int(submitter.id), db_session)
     _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
 
     if assignment_user_submission:
@@ -2231,12 +2233,14 @@ async def create_assignment_submission(
 
     # Insert Assignment User Submission in DB
     db_session.add(assignment_user_submission)
+    await db_session.flush()
+    submitted_id = assignment_user_submission.id
+    submitted_attempt_number = int(assignment_user_submission.attempt_number or 1)
     await db_session.commit()
 
     # Track assignment submission. attempt_number lets downstream consumers
     # (analytics, webhooks) tell a retry resubmit from the original — without
     # it, retries would silently double-count.
-    submitted_attempt_number = int(assignment_user_submission.attempt_number or 1)
     await track(
         event_name=analytics_events.ASSIGNMENT_SUBMITTED,
         org_id=course.org_id,
@@ -2278,7 +2282,30 @@ async def create_assignment_submission(
             detail="Activity not found",
         )
 
+    async def _current_submitted_attempt() -> AssignmentUserSubmission:
+        # The initial submit committed before the webhook. A teacher may have
+        # graded and the learner may have retried while that webhook ran.
+        await lock_course_learner(int(submitter.id), int(course.id), db_session)
+        rows = (await db_session.execute(
+            select(AssignmentUserSubmission).where(
+                AssignmentUserSubmission.assignment_id == assignment.id,
+                AssignmentUserSubmission.user_id == submitter.id,
+            ).execution_options(populate_existing=True)
+        )).scalars().all()
+        if (
+            len(rows) != 1
+            or rows[0].id != submitted_id
+            or int(rows[0].attempt_number or 1) != submitted_attempt_number
+            or rows[0].submission_status not in (
+                AssignmentUserSubmissionStatus.SUBMITTED,
+                AssignmentUserSubmissionStatus.GRADED,
+            )
+        ):
+            raise HTTPException(status_code=409, detail="Submission attempt changed")
+        return rows[0]
+
     # Add TrailStep
+    await _current_submitted_attempt()
     trail = await check_trail_presence(
         org_id=course.org_id,
         user_id=user.id,  # type: ignore
@@ -2287,6 +2314,10 @@ async def create_assignment_submission(
         db_session=db_session,
     )
 
+    # Creating the learner trail can commit. Reacquire the lock and check
+    # again before writing any course progress. Until the progress commit,
+    # flush (not commit) to obtain IDs without releasing the lock.
+    assignment_user_submission = await _current_submitted_attempt()
     statement = select(TrailRun).where(
         TrailRun.trail_id == trail.id,
         TrailRun.course_id == course.id,
@@ -2304,8 +2335,7 @@ async def create_assignment_submission(
             update_date=str(_local_now_naive()),
         )
         db_session.add(trailrun)
-        await db_session.commit()
-        await db_session.refresh(trailrun)
+        await db_session.flush()
 
     statement = select(TrailStep).where(
         TrailStep.trailrun_id == trailrun.id,
@@ -2329,8 +2359,7 @@ async def create_assignment_submission(
             update_date=str(_local_now_naive()),
         )
         db_session.add(trailstep)
-        await db_session.commit()
-        await db_session.refresh(trailstep)
+        await db_session.flush()
     else:
         # Existing trail step — either from prior progress saves, or because
         # the student just hit "Try again" (the retry endpoint flipped it to
@@ -2340,8 +2369,10 @@ async def create_assignment_submission(
         trailstep.complete = True
         trailstep.update_date = str(_local_now_naive())
         db_session.add(trailstep)
-        await db_session.commit()
-        await db_session.refresh(trailstep)
+        await db_session.flush()
+
+    # Progress and attempt are checked in the same locked transaction.
+    await db_session.commit()
 
     # Auto-grading path: if the teacher enabled auto_grading on this assignment
     # AND every task is in AUTO_GRADABLE_TASK_TYPES (explicit allow-list —
@@ -2352,7 +2383,7 @@ async def create_assignment_submission(
     # shared grading helper. For SHORT_ANSWER and NUMBER_ANSWER, the helper
     # re-verifies the student's answer server-side so client-side tampering
     # is caught.
-    if assignment.auto_grading:
+    if assignment.auto_grading and assignment_user_submission.submission_status == AssignmentUserSubmissionStatus.SUBMITTED:
         tasks_statement = select(AssignmentTask).where(
             AssignmentTask.assignment_id == assignment.id
         )
@@ -2539,6 +2570,54 @@ async def read_user_assignment_submissions_me(
     )
 
 
+async def _reopen_attempt_for_review(
+    assignment: Assignment,
+    submission: AssignmentUserSubmission,
+    db_session: AsyncSession,
+) -> None:
+    """Retain the scoped row and monotonically advance its generation.
+
+    Caller holds the course/learner lock. Preserve the learner's answers for
+    requested rework but invalidate all previous grading evidence.
+    """
+    learner_id = int(submission.user_id)
+    tasks = (await db_session.execute(
+        select(AssignmentTaskSubmission).where(
+            AssignmentTaskSubmission.user_id == learner_id,
+            AssignmentTaskSubmission.assignment_task_id.in_(
+                select(AssignmentTask.id).where(AssignmentTask.assignment_id == assignment.id)
+            ),
+        )
+    )).scalars().all()
+    now = str(_local_now_naive())
+    for task in tasks:
+        task.grade = 0
+        task.manually_graded = False
+        task.task_submission_grade_feedback = ""
+        task.update_date = now
+        db_session.add(task)
+    steps = (await db_session.execute(
+        select(TrailStep).where(
+            TrailStep.activity_id == assignment.activity_id,
+            TrailStep.course_id == assignment.course_id,
+            TrailStep.user_id == learner_id,
+        )
+    )).scalars().all()
+    for step in steps:
+        step.complete = False
+        step.teacher_verified = False
+        step.grade = ""
+        step.update_date = now
+        db_session.add(step)
+    submission.attempt_number = int(submission.attempt_number or 1) + 1
+    submission.submission_status = AssignmentUserSubmissionStatus.PENDING
+    submission.grade = 0
+    submission.overall_feedback = None
+    submission.update_date = now
+    db_session.add(submission)
+    await revoke_all_course_certificates(learner_id, int(assignment.course_id), db_session)
+
+
 async def update_assignment_submission(
     request: Request,
     user_id: int,
@@ -2588,12 +2667,7 @@ async def update_assignment_submission(
         AccessAction.UPDATE if is_instructor else AccessAction.READ,
     )
     await lock_course_learner(user_id, int(course.id), db_session)
-    assignment_user_submission = (await db_session.execute(
-        select(AssignmentUserSubmission).where(
-            AssignmentUserSubmission.user_id == user_id,
-            AssignmentUserSubmission.assignment_id == assignment.id,
-        ).execution_options(populate_existing=True)
-    )).scalars().first()
+    assignment_user_submission = await _canonical_attempt(int(assignment.id), user_id, db_session)
     if not assignment_user_submission:
         raise HTTPException(status_code=404, detail="Assignment User Submission not found")
 
@@ -2632,6 +2706,32 @@ async def update_assignment_submission(
                 raise HTTPException(status_code=409, detail="Learner already has a submission for the target assignment")
             if assignment_user_submission.submission_status == AssignmentUserSubmissionStatus.GRADED:
                 raise HTTPException(status_code=409, detail="Graded submissions cannot be reassigned")
+            target_answers = (await db_session.execute(
+                select(AssignmentTaskSubmission.id).where(
+                    AssignmentTaskSubmission.user_id == user_id,
+                    AssignmentTaskSubmission.assignment_task_id.in_(
+                        select(AssignmentTask.id).where(AssignmentTask.assignment_id == target.id)
+                    ),
+                )
+            )).scalars().first()
+            if target_answers is not None:
+                raise HTTPException(status_code=409, detail="Learner already has answers for the target assignment")
+            # Do not move the source row: doing so resets its generation to 1
+            # on the next submit, permitting delayed source requests (ABA).
+            await _reopen_attempt_for_review(assignment, assignment_user_submission, db_session)
+            now = str(_local_now_naive())
+            assignment_user_submission = AssignmentUserSubmission(
+                assignment_id=target.id,
+                user_id=user_id,
+                grade=0,
+                assignmentusersubmission_uuid=f"assignmentusersubmission_{uuid4()}",
+                submission_status=AssignmentUserSubmissionStatus.PENDING,
+                attempt_number=2,
+                creation_date=now,
+                update_date=now,
+            )
+            # Version 1 may already be open in a browser on the target.
+            # Start at 2 to ensure that such delayed requests are rejected.
             reassigned = True
     else:
         # Regular users need READ access and can only update their own submissions
@@ -2720,47 +2820,24 @@ async def delete_assignment_submission(
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
 
     await lock_course_learner(user_id, int(course.id), db_session)
-    assignment_user_submission = (await db_session.execute(
-        select(AssignmentUserSubmission).where(
-            AssignmentUserSubmission.user_id == user_id,
-            AssignmentUserSubmission.assignment_id == assignment.id,
-        ).execution_options(populate_existing=True)
-    )).scalars().first()
+    assignment_user_submission = await _canonical_attempt(int(assignment.id), user_id, db_session)
     if not assignment_user_submission:
         raise HTTPException(status_code=404, detail="Assignment User Submission not found")
 
     _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
 
-    # Rejecting a submission means the student is no longer "done" with this
-    # activity — reset the TrailStep so the activity is no longer complete,
-    # clear the teacher-verification flag, and drop any stored grade string.
-    # Leave the per-task AssignmentTaskSubmission rows intact so the student
-    # keeps the work they did and can edit + resubmit rather than starting
-    # from scratch.
-    trailstep_statement = select(TrailStep).where(
-        TrailStep.activity_id == assignment.activity_id,
-        TrailStep.user_id == user_id,
-    )
-    trailstep = (await db_session.execute(trailstep_statement)).scalars().first()
-    if trailstep:
-        trailstep.complete = False
-        trailstep.teacher_verified = False
-        trailstep.grade = ""
-        trailstep.update_date = str(_local_now_naive())
-        db_session.add(trailstep)
-
-    # If a course certificate was already issued to this user (the activity
-    # was previously counted as complete and this was the final one), pull it
-    # now — the student can't hold a certificate while an assignment that
-    # gated it is in a rejected state. A new certificate will be re-issued
-    # automatically once the rework is accepted.
-    await revoke_all_course_certificates(user_id, int(course.id), db_session)
-
-    # Delete Assignment User Submission (so the student can create a new one)
-    await db_session.delete(assignment_user_submission)
+    # A teacher's rejection is rework, not destruction of the generation
+    # counter. Retaining the row prevents a stale first-attempt request from
+    # being accepted against a later submission.
+    await _reopen_attempt_for_review(assignment, assignment_user_submission, db_session)
     await db_session.commit()
+    # Retain the legacy message for existing clients; expose the new attempt.
+    return {
+        "message": "Assignment User Submission deleted",
+        "attempt_number": assignment_user_submission.attempt_number,
+        "submission_status": assignment_user_submission.submission_status,
+    }
 
-    return {"message": "Assignment User Submission deleted"}
 
 
 async def retry_assignment_submission(
@@ -2820,15 +2897,7 @@ async def retry_assignment_submission(
     # lock is released on commit/rollback at the end of the function.
     # SQLite (used in tests) ignores FOR UPDATE and falls back to its own
     # locking, which is single-writer anyway.
-    statement = (
-        select(AssignmentUserSubmission)
-        .where(
-            AssignmentUserSubmission.user_id == current_user.id,
-            AssignmentUserSubmission.assignment_id == assignment.id,
-        )
-        .with_for_update()
-    )
-    assignment_user_submission = (await db_session.execute(statement)).scalars().first()
+    assignment_user_submission = await _canonical_attempt(int(assignment.id), int(current_user.id), db_session)
     if not assignment_user_submission:
         raise HTTPException(
             status_code=404,
@@ -2945,14 +3014,8 @@ async def _apply_grade_and_finalize(
     """
     expected_attempt = _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
     await lock_course_learner(user_id, int(course.id), db_session)
-    latest = (await db_session.execute(
-        select(AssignmentUserSubmission).where(
-            AssignmentUserSubmission.id == assignment_user_submission.id,
-            AssignmentUserSubmission.assignment_id == assignment.id,
-            AssignmentUserSubmission.user_id == user_id,
-        ).execution_options(populate_existing=True)
-    )).scalars().first()
-    if latest is None or int(latest.attempt_number or 1) != expected_attempt:
+    latest = await _canonical_attempt(int(assignment.id), user_id, db_session)
+    if latest is None or latest.id != assignment_user_submission.id or int(latest.attempt_number or 1) != expected_attempt:
         raise HTTPException(status_code=409, detail="Submission attempt changed")
     if auto_graded and latest.submission_status != AssignmentUserSubmissionStatus.SUBMITTED:
         raise HTTPException(status_code=409, detail="Submission is no longer awaiting auto-grade")
@@ -3104,11 +3167,7 @@ async def grade_assignment_submission(
     await lock_course_learner(user_id, int(course.id), db_session)
 
     # Check if assignment user submission exists
-    statement = select(AssignmentUserSubmission).where(
-        AssignmentUserSubmission.user_id == user_id,
-        AssignmentUserSubmission.assignment_id == assignment.id,
-    )
-    assignment_user_submission = (await db_session.execute(statement)).scalars().first()
+    assignment_user_submission = await _canonical_attempt(int(assignment.id), user_id, db_session)
 
     if not assignment_user_submission:
         raise HTTPException(
@@ -3280,12 +3339,7 @@ async def mark_activity_as_done_for_user(
         )
 
     await lock_course_learner(user_id, int(course.id), db_session)
-    current = (await db_session.execute(
-        select(AssignmentUserSubmission).where(
-            AssignmentUserSubmission.assignment_id == assignment.id,
-            AssignmentUserSubmission.user_id == user_id,
-        ).execution_options(populate_existing=True)
-    )).scalars().first()
+    current = await _canonical_attempt(int(assignment.id), user_id, db_session)
     _assert_expected_attempt(current, expected_attempt_number)
     if current and current.submission_status != AssignmentUserSubmissionStatus.GRADED:
         raise HTTPException(status_code=409, detail="Only a graded attempt can be finalized")
