@@ -5,7 +5,6 @@ import { TaskContents, getUserSubmission } from '../api'
 import { req } from '../../../core/client'
 import { BASE_URL, ORG_SLUG } from '../../../core/instance'
 import { ADMIN_STATE, STUDENT_STATE } from '../../../core/sharedAuth'
-import { TeacherSubmissionsPage } from '../pages/teacher'
 import type { Page } from '@playwright/test'
 
 test.use({ storageState: STUDENT_STATE })
@@ -75,11 +74,29 @@ test('teacher returns a submission; native student resubmits without spending a 
   const teacherContext = await browser.newContext({ storageState: ADMIN_STATE })
   try {
     const teacher = await teacherContext.newPage()
-    const subs = new TeacherSubmissionsPage(teacher)
-    await subs.open(s.bareAssignmentUuid)
-    await subs.evaluateFirst()
-    await teacher.getByRole('button', { name: 'Return for revision', exact: true }).first().click()
-    const confirm = teacher.getByRole('dialog').last().getByRole('button', { name: 'Return for revision', exact: true })
+    // Use the actual localized review control, rather than the legacy
+    // published-image page object's unrelated English stat label.
+    teacher.on('response', response => {
+      const url = new URL(response.url())
+      if (url.origin === new URL(BASE_URL).origin && (url.pathname.includes('/assignments/') || url.pathname.startsWith('/api/auth/'))) {
+        console.log(`teacher response: ${response.request().method()} ${url.pathname} -> ${response.status()}`)
+      }
+    })
+    await teacher.goto(`${BASE_URL}/dash/assignments/${s.bareAssignmentUuid}?subpage=submissions`)
+    const evaluate = teacher.getByText(/^(Evaluate|Avaliar)$/).first()
+    try {
+      await expect(evaluate).toBeVisible({ timeout: 30_000 })
+    } catch (error) {
+      console.log('teacher route:', new URL(teacher.url()).pathname, 'headings:', await teacher.getByRole('heading').allTextContents())
+      console.log('teacher visible status:', (await teacher.getByRole('status').allTextContents()).slice(0, 5))
+      throw error
+    }
+    await evaluate.click()
+    const review = teacher.getByRole('dialog', { name: /^(Evaluate|Avaliar) @/ })
+    await expect(review).toBeVisible()
+    const returnLabel = /^(Return for revision|Devolver para correção)$/
+    await review.getByRole('button', { name: returnLabel }).click()
+    const confirm = teacher.getByRole('dialog').last().getByRole('button', { name: returnLabel })
     await confirm.click()
     await expect.poll(async () => (await getUserSubmission(s.seeded.assignmentUuid, s.studentId, s.adminToken)).submission_status).toBe('PENDING')
     const returned = await getUserSubmission(s.seeded.assignmentUuid, s.studentId, s.adminToken)
