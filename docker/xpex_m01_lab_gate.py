@@ -67,6 +67,8 @@ class GateHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == ENTER:
             self.respond(200, PAGE, {"Content-Type": "text/html; charset=utf-8"})
+        elif self.path == "/__xpex_lab_ready":
+            self.respond(204)
         elif self.path == VERIFY:
             try:
                 cookie = SimpleCookie()

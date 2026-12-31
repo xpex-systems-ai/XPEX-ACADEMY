@@ -4,6 +4,10 @@ set -eu
 [ "${XPEX_LAB_LEAN_RUNTIME:-0}" = 1 ] || { echo "XPEX_M01_LAB blocked: lean runtime required"; exit 99; }
 [ "${#XPEX_M01_LAB_GATE_KEY}" -ge 32 ] || { echo "XPEX_M01_LAB blocked: gate required"; exit 99; }
 [ "${PGSSLMODE:-}" = verify-full ] || { echo "XPEX_M01_LAB blocked: strict database TLS required"; exit 99; }
+[ "${PGSSLROOTCERT:-}" = /etc/ssl/certs/ca-certificates.crt ] && [ -r "$PGSSLROOTCERT" ] || { echo "XPEX_M01_LAB blocked: CA trust required"; exit 99; }
+[ "${PORT:-}" = 10000 ] && [ "${WEB_PORT:-8000}" = 8000 ] && [ "${LEARNHOUSE_PORT:-9000}" = 9000 ] || { echo "XPEX_M01_LAB blocked: unexpected public/internal ports"; exit 99; }
+export HOSTNAME=127.0.0.1
+
 # The name and branch of the PostgreSQL database must be explicit.
 python - <<'PY'
 import os
@@ -20,6 +24,17 @@ if (
 ):
     raise SystemExit("XPEX_M01_LAB blocked: unexpected database target")
 PY
+# Ensure direct internal API traffic cannot bypass nginx. This modifies only
+# the runtime container copy for the explicit isolated review service.
+python - <<'PY'
+from pathlib import Path
+p=Path("/app/api/app.py")
+source=p.read_text()
+anchor='host="0.0.0.0"'
+if source.count(anchor) != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: API bind anchor mismatch")
+p.write_text(source.replace(anchor, 'host="127.0.0.1"'))
+PY
 # Attach the cookie gate before nginx can accept traffic. Health is the only
 # unauthenticated application endpoint; gate itself is loopback-only.
 python - <<'PY'
@@ -34,6 +49,8 @@ gate="""
     location = /__xpex_lab_enter {
         auth_request off;
         client_max_body_size 1k;
+        limit_req zone=xpex_lab_gate burst=5 nodelay;
+        limit_req_status 429;
         proxy_pass http://127.0.0.1:9444;
         proxy_set_header Host $host;
     }
@@ -45,13 +62,20 @@ gate="""
         proxy_set_header Content-Length "";
         proxy_set_header Cookie $http_cookie;
     }
-    location = /api/v1/health {
+    location = /__xpex_lab_ready {
+        internal;
         auth_request off;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    location = /api/v1/health {
+        auth_request /__xpex_lab_ready;
         proxy_pass http://127.0.0.1:9000;
         proxy_set_header Host $host;
     }
 """
-p.write_text(template.replace(anchor,anchor+"\n"+gate))
+p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+template.replace(anchor,anchor+"\n"+gate))
 PY
 python /app/xpex_m01_lab_gate.py &
 exec sh /app/start.sh
