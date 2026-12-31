@@ -35,6 +35,8 @@ function AssignmentStudentActivity() {
   const currentAttempt = Number(
     (Array.isArray(submission) && submission[0]?.attempt_number) || 1
   );
+  const attemptClosed = Array.isArray(submission) && submission.length > 0
+    && !['PENDING', 'NOT_SUBMITTED'].includes(submission[0].submission_status);
   const showAttemptBadge = allowRetries && currentAttempt > 1;
 
   // Keep per-task pass/fail aligned with the overall grade threshold on the
@@ -198,14 +200,14 @@ function AssignmentStudentActivity() {
                 </div>
               </div>
             )}
-            <div className='w-full'>
-              {task.assignment_type === 'QUIZ' && <TaskQuizObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'FORM' && <TaskFormObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'CODE' && <TaskCodeObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={task.assignment_task_uuid} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-            </div>
+            <fieldset className='w-full' disabled={attemptClosed}>
+              {task.assignment_type === 'QUIZ' && <TaskQuizObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'FORM' && <TaskFormObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'CODE' && <TaskCodeObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+            </fieldset>
           </div>
         )
       })}

@@ -2,6 +2,7 @@ import toast from 'react-hot-toast'
 import { handleAssignmentTaskSubmission } from '@services/courses/assignments'
 
 interface ApplyManualGradeArgs {
+    attemptNumber?: number
     grade: number
     feedback?: string
     maxPoints: number
@@ -20,6 +21,7 @@ interface ApplyManualGradeArgs {
 
 export async function applyManualGrade({
     grade,
+    attemptNumber = 1,
     feedback,
     maxPoints,
     assignmentTaskUUID,
@@ -47,6 +49,7 @@ export async function applyManualGrade({
         assignment_task_submission_uuid: assignmentTaskSubmissionUUID,
         task_submission: taskSubmissionPayload,
         grade,
+        expected_attempt_number: attemptNumber,
         task_submission_grade_feedback: finalFeedback,
         manually_graded: true,
     }
@@ -56,7 +59,7 @@ export async function applyManualGrade({
         assignmentUUID,
         accessToken,
     )
-    if (res) {
+    if (res.success) {
         onSuccess()
         toast.success(`Task graded successfully with ${grade} points`)
     } else {

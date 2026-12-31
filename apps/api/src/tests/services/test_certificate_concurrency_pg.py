@@ -214,3 +214,49 @@ async def test_retry_revokes_all_configurations_and_duplicates(
         links = (await verify.execute(select(CertificateUser))).scalars().all()
         assert len(links) == 1
         assert links[0].user_id == admin_user.id
+
+
+@pytest.mark.asyncio
+async def test_stale_grade_waits_for_retry_then_rejects(
+    engine, course, regular_user, admin_user, mock_request, passed_exam,
+):
+    from fastapi import HTTPException
+
+    _, assignment = passed_exam
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    grade_started = asyncio.Event()
+    original_lock = assignments.lock_course_learner
+
+    async with factory() as retry_db, factory() as grade_db:
+        async def checkpoint(user_id, course_id, session):
+            if session is grade_db:
+                grade_started.set()
+            return await original_lock(user_id, course_id, session)
+
+        await original_lock(regular_user.id, course.id, retry_db)
+        with (
+            patch.object(assignments, "lock_course_learner", checkpoint),
+            patch.object(assignments, "check_resource_access", new_callable=AsyncMock),
+            patch.object(assignments, "authorize_assignment_access", new_callable=AsyncMock),
+        ):
+            stale_grade = asyncio.create_task(assignments.grade_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                admin_user, grade_db, expected_attempt_number=1,
+            ))
+            await asyncio.wait_for(grade_started.wait(), 5)
+            done, _ = await asyncio.wait({stale_grade}, timeout=0.2)
+            assert not done
+            retry = await assignments.retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, retry_db,
+                expected_attempt_number=1,
+            )
+            assert retry["attempt_number"] == 2
+            with pytest.raises(HTTPException) as err:
+                await asyncio.wait_for(stale_grade, 5)
+            assert err.value.status_code == 409
+
+    async with factory() as verify:
+        submission = (await verify.execute(select(AssignmentUserSubmission))).scalars().one()
+        assert submission.attempt_number == 2
+        assert submission.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert submission.grade == 0

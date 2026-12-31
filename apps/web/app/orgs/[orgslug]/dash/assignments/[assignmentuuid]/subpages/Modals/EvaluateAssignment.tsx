@@ -20,7 +20,10 @@ import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics';
 
-function EvaluateAssignment({ user_id }: any) {
+function EvaluateAssignment({ user_id, attemptNumber: initialAttempt = 1 }: any) {
+    // Freeze the attempt displayed by this review. A background refresh must
+    // never retag unsaved feedback as belonging to a different attempt.
+    const attemptNumber = React.useRef(initialAttempt).current;
     const { t } = useTranslation()
     const assignments = useAssignments() as any;
     const session = useLHSession() as any;
@@ -46,7 +49,7 @@ function EvaluateAssignment({ user_id }: any) {
         (async () => {
             const res = await getFinalGrade(user_id, assignmentUuid, access_token);
             if (cancelled) return;
-            if (res.success) {
+            if (res.success && res.data.attempt_number === attemptNumber) {
                 setGradePreview(res.data);
                 if (res.data.overall_feedback) {
                     setFeedback(res.data.overall_feedback);
@@ -54,10 +57,10 @@ function EvaluateAssignment({ user_id }: any) {
             }
         })();
         return () => { cancelled = true; };
-    }, [assignmentUuid, user_id, access_token]);
+    }, [assignmentUuid, user_id, access_token, attemptNumber]);
 
     async function gradeAssignment() {
-        const res = await putFinalGrade(user_id, assignmentUuid, access_token, feedback ?? null);
+        const res = await putFinalGrade(user_id, assignmentUuid, access_token, feedback ?? null, attemptNumber);
         if (res.success) {
             setGradePreview(res.data);
             toast.success(res.data.message)
@@ -76,13 +79,13 @@ function EvaluateAssignment({ user_id }: any) {
     }
 
     async function finalizeAndComplete() {
-        const gradeRes = await putFinalGrade(user_id, assignmentUuid, access_token, feedback ?? null);
+        const gradeRes = await putFinalGrade(user_id, assignmentUuid, access_token, feedback ?? null, attemptNumber);
         if (!gradeRes.success) {
             toast.error(gradeRes.data.message)
             return
         }
         setGradePreview(gradeRes.data);
-        const doneRes = await markActivityAsDoneForUser(user_id, assignmentUuid, access_token)
+        const doneRes = await markActivityAsDoneForUser(user_id, assignmentUuid, access_token, attemptNumber)
         if (doneRes.success) {
             toast.success(t('dashboard.assignments.submissions.toasts.finalize_success'))
             track(AnalyticsEvent.SubmissionFinalized, {
@@ -99,7 +102,7 @@ function EvaluateAssignment({ user_id }: any) {
     }
 
     async function rejectAssignment() {
-        const res = await deleteUserSubmission(user_id, assignmentUuid, access_token)
+        const res = await deleteUserSubmission(user_id, assignmentUuid, access_token, attemptNumber)
         if (!res.success) {
             toast.error(res.data?.detail || t('dashboard.assignments.submissions.toasts.reject_success'))
             return
@@ -222,12 +225,12 @@ function EvaluateAssignment({ user_id }: any) {
 
                         {/* Task content */}
                         <div className='rounded-xl overflow-hidden'>
-                            {task.assignment_type === 'QUIZ' && <TaskQuizObject key={task.assignment_task_uuid} view='grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
-                            {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={task.assignment_task_uuid} view='custom-grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
-                            {task.assignment_type === 'FORM' && <TaskFormObject key={task.assignment_task_uuid} view='grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
-                            {task.assignment_type === 'CODE' && <TaskCodeObject key={task.assignment_task_uuid} view='grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
-                            {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={task.assignment_task_uuid} view='grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
-                            {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={task.assignment_task_uuid} view='grading' user_id={user_id} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'QUIZ' && <TaskQuizObject key={task.assignment_task_uuid} view='grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={task.assignment_task_uuid} view='custom-grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'FORM' && <TaskFormObject key={task.assignment_task_uuid} view='grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'CODE' && <TaskCodeObject key={task.assignment_task_uuid} view='grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={task.assignment_task_uuid} view='grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
+                            {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={task.assignment_task_uuid} view='grading' user_id={user_id} attemptNumber={attemptNumber} assignmentTaskUUID={task.assignment_task_uuid} />}
                         </div>
                     </div>
                     );

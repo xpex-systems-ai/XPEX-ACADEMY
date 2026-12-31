@@ -89,7 +89,7 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
     setBusy(true)
     setError(null)
     try {
-      const response = await submitAssignmentForGrading(assignmentUuid, accessToken)
+      const response = await submitAssignmentForGrading(assignmentUuid, accessToken, currentAttempt)
       if (!response.success) {
         setError(response.data?.detail || 'Não foi possível enviar a avaliação.')
         return
@@ -107,7 +107,7 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
     setBusy(true)
     setError(null)
     try {
-      const response = await retryAssignmentSubmission(assignmentUuid, accessToken)
+      const response = await retryAssignmentSubmission(assignmentUuid, accessToken, currentAttempt)
       if (response.success) {
         await refresh(true)
         setResult(null)

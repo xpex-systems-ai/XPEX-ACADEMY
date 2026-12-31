@@ -503,7 +503,7 @@ function SubmissionRow({
                     <AssignmentProvider assignment_uuid={'assignment_' + assignment_uuid}>
                         <AssignmentsTaskProvider>
                             <AssignmentSubmissionProvider assignment_uuid={'assignment_' + assignment_uuid}>
-                                <EvaluateAssignment user_id={submission.user_id} />
+                                <EvaluateAssignment user_id={submission.user_id} attemptNumber={Number(submission.attempt_number || 1)} />
                             </AssignmentSubmissionProvider>
                         </AssignmentsTaskProvider>
                     </AssignmentProvider>

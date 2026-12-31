@@ -35,12 +35,13 @@ type FormSubmitSchema = {
 };
 
 type TaskFormObjectProps = {
+    attemptNumber?: number;
     view: 'teacher' | 'student' | 'grading';
     assignmentTaskUUID: string;
     user_id?: string;
 };
 
-function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectProps) {
+function TaskFormObject({ view, assignmentTaskUUID, user_id, attemptNumber = 1 }: TaskFormObjectProps) {
     const { t } = useTranslation()
     const session = useLHSession() as any;
     const access_token = session?.data?.tokens?.access_token;
@@ -56,6 +57,9 @@ function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectPro
     const submissionIsGraded = Array.isArray(assignmentSubmission)
         && assignmentSubmission.length > 0
         && assignmentSubmission[0].submission_status === 'GRADED';
+    const submissionIsLocked = Array.isArray(assignmentSubmission)
+        && assignmentSubmission.length > 0
+        && !['PENDING', 'NOT_SUBMITTED'].includes(assignmentSubmission[0].submission_status);
     const showCorrectAnswers = view === 'student'
         && submissionIsGraded
         && !!assignment?.assignment_object?.show_correct_answers;
@@ -224,13 +228,13 @@ function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectPro
         };
 
         const res = await handleAssignmentTaskSubmission(
-            values,
+            { ...values, expected_attempt_number: attemptNumber },
             assignmentTaskUUID,
             assignment.assignment_object.assignment_uuid,
             access_token
         );
 
-        if (res) {
+        if (res.success) {
             toast.success('Form submitted successfully!');
             // Update userSubmissions with the returned UUID for future updates
             const updatedUserSubmissions = {
@@ -253,6 +257,7 @@ function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectPro
             return;
         }
         await applyManualGrade({
+            attemptNumber,
             grade,
             feedback,
             maxPoints: assignmentTaskOutsideProvider?.max_grade_value || 100,
@@ -300,8 +305,8 @@ function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectPro
             manually_graded: false,
         };
 
-        const res = await handleAssignmentTaskSubmission(values, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
-        if (res) {
+        const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+        if (res.success) {
             getAssignmentTaskSubmissionFromIdentifiedUserUI();
             toast.success(`Task graded successfully with ${finalGrade} points (${correctAnswers}/${totalBlanks} correct)`);
         } else {
@@ -549,10 +554,10 @@ function TaskFormObject({ view, assignmentTaskUUID, user_id }: TaskFormObjectPro
                                                         value={userSubmissions.submissions?.find(
                                                             (submission) => submission.questionUUID === question.questionUUID && submission.blankUUID === blank.blankUUID
                                                         )?.answer || ''}
-                                                        onChange={(e) => !submissionIsGraded && handleUserAnswerChange(question.questionUUID!, blank.blankUUID!, e.target.value)}
-                                                        onBlur={(e) => !submissionIsGraded && handleUserAnswerBlur(question.questionUUID!, blank.blankUUID!, e.target.value)}
+                                                        onChange={(e) => !submissionIsLocked && handleUserAnswerChange(question.questionUUID!, blank.blankUUID!, e.target.value)}
+                                                        onBlur={(e) => !submissionIsLocked && handleUserAnswerBlur(question.questionUUID!, blank.blankUUID!, e.target.value)}
                                                         onPaste={handlePaste}
-                                                        readOnly={submissionIsGraded}
+                                                        readOnly={submissionIsLocked}
                                                         placeholder={blank.placeholder}
                                                         data-blank-id={blank.blankUUID}
                                                         className="w-full mx-2 px-3 pr-6 text-neutral-600 bg-[#00008b00] border-2 border-gray-200 rounded-md focus:border-blue-400 focus:ring-2 focus:ring-blue-200 text-sm font-bold transition-all"

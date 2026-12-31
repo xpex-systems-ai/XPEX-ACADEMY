@@ -203,10 +203,11 @@ export async function updateSubFile(
 
 export async function submitAssignmentForGrading(
   assignmentUUID: string,
-  access_token: string
+  access_token: string,
+  attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions?expected_attempt_number=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -216,10 +217,11 @@ export async function submitAssignmentForGrading(
 export async function deleteUserSubmission(
   user_id: string,
   assignmentUUID: string,
-  access_token: string
+  access_token: string,
+  attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}?expected_attempt_number=${attemptNumber}`,
     RequestBodyWithAuthHeader('DELETE', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -244,14 +246,15 @@ export async function putFinalGrade(
   user_id: string,
   assignmentUUID: string,
   access_token: string,
-  overall_feedback?: string | null
+  overall_feedback?: string | null,
+  attemptNumber = 1
 ) {
   // Only send a body when the caller actually passed feedback — otherwise the
   // backend leaves any existing note alone.
-  const body =
-    overall_feedback !== undefined && overall_feedback !== null
-      ? { overall_feedback }
-      : null
+  const body = {
+    expected_attempt_number: attemptNumber,
+    ...(overall_feedback !== undefined && overall_feedback !== null ? { overall_feedback } : {}),
+  }
   const result: any = await fetch(
     `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}/grade`,
     RequestBodyWithAuthHeader('POST', body, null, access_token)
@@ -275,10 +278,11 @@ export async function getFinalGrade(
 
 export async function retryAssignmentSubmission(
   assignmentUUID: string,
-  access_token: string
+  access_token: string,
+  attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/me/retry`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/me/retry?expected_attempt_number=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)
@@ -288,10 +292,11 @@ export async function retryAssignmentSubmission(
 export async function markActivityAsDoneForUser(
   user_id: string,
   assignmentUUID: string,
-  access_token: string
+  access_token: string,
+  attemptNumber = 1
 ) {
   const result: any = await fetch(
-    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}/done`,
+    `${getAPIUrl()}assignments/${assignmentUUID}/submissions/${user_id}/done?expected_attempt_number=${attemptNumber}`,
     RequestBodyWithAuthHeader('POST', null, null, access_token)
   )
   const res = await getResponseMetadata(result)

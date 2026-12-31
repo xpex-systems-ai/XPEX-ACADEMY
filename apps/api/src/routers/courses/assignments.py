@@ -1,7 +1,7 @@
-from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request, UploadFile, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
+from src.core.events.database import get_db_session
 from src.db.courses.assignments import (
     AssignmentCreate,
     AssignmentRead,
@@ -12,7 +12,6 @@ from src.db.courses.assignments import (
     AssignmentUserSubmissionCreate,
 )
 from src.db.users import PublicUser
-from src.core.events.database import get_db_session
 from src.security.auth import get_current_user
 from src.services.courses.activities.assignments import (
     create_assignment,
@@ -52,8 +51,12 @@ class GradeSubmissionBody(BaseModel):
     """Optional body for the final-grade endpoint. Lets the instructor leave
     an overall feedback note at the same time they finalize the grade."""
 
-    overall_feedback: Optional[str] = None
+    overall_feedback: str | None = None
+    expected_attempt_number: int | None = None
 
+
+_DB_SESSION_DEPENDENCY = Depends(get_db_session)
+_CURRENT_USER_DEPENDENCY = Depends(get_current_user)
 
 router = APIRouter()
 
@@ -75,8 +78,8 @@ router = APIRouter()
 async def api_create_assignments(
     request: Request,
     assignment_object: AssignmentCreate,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ) -> AssignmentRead:
     """
     Create new activity
@@ -99,8 +102,8 @@ async def api_create_assignments(
 async def api_read_assignment(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ) -> AssignmentRead:
     """
     Read an assignment
@@ -123,8 +126,8 @@ async def api_read_assignment(
 async def api_read_assignment_from_activity(
     request: Request,
     activity_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ) -> AssignmentRead:
     """
     Read an assignment
@@ -150,8 +153,8 @@ async def api_update_assignment(
     request: Request,
     assignment_uuid: str,
     assignment_object: AssignmentUpdate,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ) -> AssignmentRead:
     """
     Update an assignment
@@ -175,8 +178,8 @@ async def api_update_assignment(
 async def api_delete_assignment(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Delete an assignment
@@ -198,8 +201,8 @@ async def api_delete_assignment(
 async def api_delete_assignment_from_activity(
     request: Request,
     activity_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Delete an assignment
@@ -227,8 +230,8 @@ async def api_create_assignment_tasks(
     request: Request,
     assignment_uuid: str,
     assignment_task_object: AssignmentTaskCreate,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Create new tasks for an assignment
@@ -252,8 +255,8 @@ async def api_create_assignment_tasks(
 async def api_read_assignment_tasks(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read tasks for an assignment
@@ -277,8 +280,8 @@ async def api_read_assignment_tasks(
 async def api_read_assignment_task(
     request: Request,
     assignment_task_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read task for an assignment
@@ -303,8 +306,8 @@ async def api_update_assignment_tasks(
     request: Request,
     assignment_task_uuid: str,
     assignment_task_object: AssignmentTaskUpdate,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Update tasks for an assignment
@@ -329,8 +332,8 @@ async def api_put_assignment_task_ref_file(
     request: Request,
     assignment_task_uuid: str,
     reference_file: UploadFile | None = None,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Update tasks for an assignment
@@ -355,8 +358,8 @@ async def api_put_assignment_task_sub_file(
     request: Request,
     assignment_task_uuid: str,
     sub_file: UploadFile | None = None,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Update tasks for an assignment
@@ -380,8 +383,8 @@ async def api_put_assignment_task_sub_file(
 async def api_delete_assignment_tasks(
     request: Request,
     assignment_task_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Delete tasks for an assignment
@@ -410,8 +413,8 @@ async def api_handle_assignment_task_submissions(
     assignment_task_submission_object: AssignmentTaskSubmissionUpdate,
     assignment_task_uuid: str,
     on_behalf_of_user_id: int | None = None,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Create new task submissions for an assignment.
@@ -445,8 +448,8 @@ async def api_read_user_assignment_task_submissions(
     request: Request,
     assignment_task_uuid: str,
     user_id: int,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read task submissions for an assignment from a user
@@ -470,8 +473,8 @@ async def api_read_user_assignment_task_submissions(
 async def api_read_user_assignment_task_submissions_me_batch(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read all current-user task submissions for an assignment in one round trip.
@@ -497,8 +500,8 @@ async def api_read_user_assignment_task_submissions_me_batch(
 async def api_read_user_assignment_task_submissions_me(
     request: Request,
     assignment_task_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read task submissions for an assignment from a user
@@ -529,8 +532,8 @@ async def api_read_user_assignment_task_submissions_me(
 async def api_read_assignment_task_submissions(
     request: Request,
     assignment_task_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
@@ -556,14 +559,15 @@ async def api_read_assignment_task_submissions(
 async def api_delete_assignment_task_submissions(
     request: Request,
     assignment_task_submission_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    expected_attempt_number: int | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Delete task submissions for an assignment from a user
     """
     return await delete_assignment_task_submission(
-        request, assignment_task_submission_uuid, current_user, db_session
+        request, assignment_task_submission_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
     )
 
 
@@ -585,8 +589,9 @@ async def api_create_assignment_submissions(
     request: Request,
     assignment_uuid: str,
     on_behalf_of_user_id: int | None = None,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    expected_attempt_number: int | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Create new submissions for an assignment.
@@ -597,6 +602,7 @@ async def api_create_assignment_submissions(
     return await create_assignment_submission(
         request, assignment_uuid, current_user, db_session,
         on_behalf_of_user_id=on_behalf_of_user_id,
+        expected_attempt_number=expected_attempt_number,
     )
 
 
@@ -614,8 +620,8 @@ async def api_create_assignment_submissions(
 async def api_read_assignment_submissions(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
@@ -641,8 +647,8 @@ async def api_read_assignment_submissions(
 async def api_read_user_assignment_submission_me(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read submissions for an assignment from the current user
@@ -667,8 +673,8 @@ async def api_read_user_assignment_submissions(
     request: Request,
     assignment_uuid: str,
     user_id: int,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Read submissions for an assignment from a user
@@ -694,8 +700,8 @@ async def api_update_user_assignment_submissions(
     assignment_uuid: str,
     user_id: int,
     assignment_submission: AssignmentUserSubmissionCreate,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Update submissions for an assignment from a user
@@ -720,14 +726,15 @@ async def api_delete_user_assignment_submissions(
     request: Request,
     assignment_uuid: str,
     user_id: int,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    expected_attempt_number: int | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Delete submissions for an assignment from a user
     """
     return await delete_assignment_submission(
-        request, user_id, assignment_uuid, current_user, db_session
+        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
     )
 
 
@@ -746,8 +753,8 @@ async def api_get_submission_grade(
     request: Request,
     assignment_uuid: str,
     user_id: int,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Grade submissions for an assignment from a user
@@ -773,9 +780,9 @@ async def api_final_grade_submission(
     request: Request,
     assignment_uuid: str,
     user_id: int,
-    body: Optional[GradeSubmissionBody] = None,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    body: GradeSubmissionBody | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Compute and store the final grade for an assignment submission. Accepts
@@ -789,6 +796,7 @@ async def api_final_grade_submission(
         current_user,
         db_session,
         overall_feedback=body.overall_feedback if body else None,
+        expected_attempt_number=body.expected_attempt_number if body else None,
     )
 
 
@@ -814,8 +822,9 @@ async def api_final_grade_submission(
 async def api_retry_assignment_submission(
     request: Request,
     assignment_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    expected_attempt_number: int | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Reset the current user's submission so they can re-attempt the
@@ -823,7 +832,7 @@ async def api_retry_assignment_submission(
     retry should reject the submission via the existing delete endpoint.
     """
     return await retry_assignment_submission(
-        request, assignment_uuid, current_user, db_session
+        request, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
     )
 
 
@@ -842,15 +851,16 @@ async def api_submission_mark_as_done(
     request: Request,
     assignment_uuid: str,
     user_id: int,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    expected_attempt_number: int | None = None,
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Grade submissions for an assignment from a user
     """
 
     return await mark_activity_as_done_for_user(
-        request, user_id, assignment_uuid, current_user, db_session
+        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
     )
 
 
@@ -868,8 +878,8 @@ async def api_submission_mark_as_done(
 async def api_get_assignments(
     request: Request,
     course_uuid: str,
-    current_user: PublicUser = Depends(get_current_user),
-    db_session=Depends(get_db_session),
+    current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
+    db_session=_DB_SESSION_DEPENDENCY,
 ):
     """
     Get assignments for a course

@@ -40,13 +40,12 @@ All tests are async. ``check_resource_access``, webhooks/track, and the
 certificate-completion helper are patched to keep these unit-level.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
 from sqlmodel import select
-
 from src.db.courses.assignments import (
     Assignment,
     AssignmentTask,
@@ -98,8 +97,8 @@ async def assignment(db, org, course, chapter, activity):
         chapter_id=chapter.id,
         activity_id=activity.id,
         assignment_uuid="assignment_retry_edge",
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(a)
     await db.commit()
@@ -123,8 +122,8 @@ async def _make_task(db, org, course, chapter, activity, assignment, *, task_id,
         chapter_id=chapter.id,
         activity_id=activity.id,
         assignment_task_uuid=uuid,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(t)
     await db.commit()
@@ -151,8 +150,8 @@ async def _make_user_submission(
         overall_feedback=overall_feedback,
         attempt_number=attempt_number,
         assignmentusersubmission_uuid=uuid,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(sub)
     await db.commit()
@@ -172,8 +171,8 @@ async def _make_task_submission(db, task, user_id, *, grade=50, uuid):
         course_id=task.course_id,
         chapter_id=task.chapter_id,
         assignment_task_id=task.id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(ts)
     await db.commit()
@@ -194,8 +193,8 @@ async def _make_trailstep(db, org_id, course_id, activity_id, user_id, *, comple
         course_id=course_id,
         org_id=org_id,
         user_id=user_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(step)
     await db.commit()
@@ -228,11 +227,13 @@ class TestRetryStatusGatingEdge:
             overall_feedback=None,
         )
 
-        with patch(_PATCH_RBAC, new_callable=AsyncMock):
-            with pytest.raises(HTTPException) as exc:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        with (
+            patch(_PATCH_RBAC, new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc.value.status_code == 400
         assert "Only graded submissions" in exc.value.detail
@@ -259,7 +260,7 @@ class TestRetryAttemptCapEdge:
 
         with patch(_PATCH_RBAC, new_callable=AsyncMock):
             result = await retry_assignment_submission(
-                mock_request, assignment.assignment_uuid, regular_user, db
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=2
             )
 
         assert result["attempt_number"] == 3
@@ -280,11 +281,13 @@ class TestRetryAttemptCapEdge:
             db, assignment.id, regular_user.id, attempt_number=5
         )
 
-        with patch(_PATCH_RBAC, new_callable=AsyncMock):
-            with pytest.raises(HTTPException) as exc:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        with (
+            patch(_PATCH_RBAC, new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=5
+            )
 
         assert exc.value.status_code == 403
         assert "No retry attempts remaining" in exc.value.detail
@@ -306,7 +309,7 @@ class TestRetryAttemptCapEdge:
         with patch(_PATCH_RBAC, new_callable=AsyncMock):
             for expected_attempt in (2, 3, 4):
                 result = await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
+                    mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=expected_attempt - 1
                 )
                 assert result["attempt_number"] == expected_attempt
                 assert result["max_retries"] == 0
@@ -417,7 +420,7 @@ class TestRetryThenResubmitChain:
             assert retry_result["attempt_number"] == 2
 
             created = await create_assignment_submission(
-                mock_request, assignment.assignment_uuid, regular_user, db
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=2
             )
 
         # Same row reused, now SUBMITTED, attempt counter preserved from retry.
@@ -466,7 +469,7 @@ class TestCreateReusesNotSubmittedRow:
             _PATCH_CERT, new_callable=AsyncMock
         ):
             result = await create_assignment_submission(
-                mock_request, assignment.assignment_uuid, regular_user, db
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=2
             )
 
         assert result.id == original_id
@@ -494,11 +497,13 @@ class TestApiTokenBlocked:
         """API tokens cannot touch submission data — retry must 403 before any
         DB work."""
         token_user = _api_token_user(org.id)
-        with patch(_PATCH_RBAC, new_callable=AsyncMock):
-            with pytest.raises(HTTPException) as exc:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, token_user, db
-                )
+        with (
+            patch(_PATCH_RBAC, new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, token_user, db
+            )
         assert exc.value.status_code == 403
         assert "API tokens cannot access assignments" in exc.value.detail
 
@@ -508,11 +513,13 @@ class TestApiTokenBlocked:
         """Create-on-behalf requires the assignments.create right; a token with
         no rights is rejected with 403 before any DB work."""
         token_user = _api_token_user(org.id)
-        with patch(_PATCH_RBAC, new_callable=AsyncMock):
-            with pytest.raises(HTTPException) as exc:
-                await create_assignment_submission(
-                    mock_request, assignment.assignment_uuid, token_user, db,
-                    on_behalf_of_user_id=1,
-                )
+        with (
+            patch(_PATCH_RBAC, new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await create_assignment_submission(
+                mock_request, assignment.assignment_uuid, token_user, db,
+                on_behalf_of_user_id=1,
+            )
         assert exc.value.status_code == 403
         assert "API token" in exc.value.detail

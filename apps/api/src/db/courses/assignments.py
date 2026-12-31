@@ -252,6 +252,8 @@ class AssignmentTaskSubmissionRead(AssignmentTaskSubmissionBase):
 class AssignmentTaskSubmissionUpdate(SQLModel):
     """Model for updating an assignment task submission."""
 
+    expected_attempt_number: int | None = Field(default=None, ge=1)
+
     assignment_task_id: int | None = None
     assignment_task_submission_uuid: str | None = None
     task_submission: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -342,6 +344,7 @@ class AssignmentUserSubmissionCreate(SQLModel):
     """
 
     assignment_id: int
+    expected_attempt_number: int | None = Field(default=None, ge=1)
     # Only the fields the update endpoint guards for students are exposed here.
     # attempt_number / overall_feedback are intentionally NOT settable through
     # this model: the update service does not strip them for non-instructors,
