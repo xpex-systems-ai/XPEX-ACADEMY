@@ -38,7 +38,7 @@ export function XpexAcademyLanding() {
             <a href="#academy" className={`hover:text-[#00D4FF] ${focusRing}`}>Academy</a>
             <a href="#metodologia" className={`hover:text-[#00D4FF] ${focusRing}`}>Metodologia</a>
             <a href="#curso" className={`hover:text-[#00D4FF] ${focusRing}`}>Curso</a>
-            <a href="/xpex/pulse/public" className={`hover:text-[#00D4FF] ${focusRing}`}>XPeX Pulse</a>
+            <a href="/xpex/pulse/public" className={`hover:text-[#00D4FF] ${focusRing}`}>XPeX Radar</a>
           </div>
           <Link href={academyLoginHref} className={`rounded-full bg-[#FF7A00] px-5 py-3 text-sm font-black text-white shadow-[0_0_28px_rgba(255,106,0,0.24)] transition hover:-translate-y-0.5 hover:bg-[#FF8A2A] ${focusRing}`}>Entrar na Academy</Link>
         </nav>

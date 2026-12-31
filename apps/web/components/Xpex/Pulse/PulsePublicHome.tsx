@@ -12,9 +12,10 @@ import { PulseRadarBlock } from './PulseRadarBlock'
 import { PulseResourceGrid } from './PulseResourceGrid'
 import type { PulseItem, PulseVideoItem, PulseCategory } from '@/types/pulse'
 import {
-  PUBLIC_PULSE_VIDEOS, PUBLIC_PULSE_NEWS, PUBLIC_PULSE_TRENDS,
+  PUBLIC_PULSE_NEWS, PUBLIC_PULSE_TRENDS,
   PUBLIC_PULSE_TECH, PUBLIC_PULSE_RADAR, PUBLIC_PULSE_RESOURCES,
 } from '@services/pulse/sources/public-curation'
+import { RADAR_CHANNELS } from '@services/pulse/sources/radar-channels'
 import './pulse.css'
 
 const categories: { id: PulseCategory; label: string }[] = [
@@ -22,21 +23,19 @@ const categories: { id: PulseCategory; label: string }[] = [
   { id: 'news', label: 'Notícias e fontes' }, { id: 'trends', label: 'Tendências' },
   { id: 'tech', label: 'Tecnologias' }, { id: 'radar', label: 'Radar XPeX' },
 ]
-const items: PulseItem[] = [
-  ...PUBLIC_PULSE_VIDEOS, ...PUBLIC_PULSE_NEWS, ...PUBLIC_PULSE_TRENDS,
-  ...PUBLIC_PULSE_TECH, ...PUBLIC_PULSE_RADAR,
-]
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 
-export function PulsePublicHome() {
-  const [selected, setSelected] = useState<PulseVideoItem>(PUBLIC_PULSE_VIDEOS[0])
+type RadarProps = { videos: PulseVideoItem[]; feedState: 'curated' | 'synced' | 'unavailable'; checkedAt: string | null; liveCount: number }
+export function PulsePublicHome({ videos, feedState, checkedAt, liveCount }: RadarProps) {
+  const [selected, setSelected] = useState<PulseVideoItem | null>(videos[0] ?? null)
+  const items: PulseItem[] = useMemo(() => [...videos, ...PUBLIC_PULSE_NEWS, ...PUBLIC_PULSE_TRENDS, ...PUBLIC_PULSE_TECH, ...PUBLIC_PULSE_RADAR], [videos])
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<PulseCategory>('all')
   const results = useMemo(() => {
     const words = normalize(query).split(/\s+/).filter(Boolean)
     return items.filter(item => (category === 'all' || item.category === category) &&
       words.every(word => normalize([item.title, item.description, item.source ?? ''].join(' ')).includes(word)))
-  }, [query, category])
+  }, [query, category, items])
   const showResults = query.trim().length > 0 || category !== 'all'
   function selectVideo(video: PulseVideoItem) {
     setSelected(video)
@@ -48,16 +47,17 @@ export function PulsePublicHome() {
   return (
     <div className="pulse-public-layout">
       <a className="pulse-public-skip" href="#pulse-public-main">Pular conteúdo</a>
-      <aside className="pulse-public-sidebar" aria-label="Navegação XPeX Pulse">
+      <aside className="pulse-public-sidebar" aria-label="Navegação XPeX Radar">
         <a className="pulse-public-brand" href="/xpex/pulse/public">
           <span aria-hidden="true" className="pulse-public-brand-mark">X</span>
-          <span><strong>XPeX PULSE</strong><small>XPeX ACADEMY AI</small></span>
+          <span><strong>XPeX RADAR</strong><small>XPeX ACADEMY AI</small></span>
         </a>
         <p>DESCOBERTA DE IA</p>
         <nav>
-          <a className="is-active" href="#pulse-public-main">⌁ XPeX Pulse</a>
+          <a className="is-active" href="#pulse-public-main">⌁ XPeX Radar</a>
           <a href="#pulse-main-player">▷ Vídeos</a>
           <a href="#pulse-curated-videos">▦ Curadoria</a>
+          <a href="#radar-channels">◎ Canais do YouTube</a>
           <a href="#pulse-public-news">◉ Radar e notícias</a>
           <a href="#pulse-public-resources">✦ Recursos</a>
           <a href="/xpex/pulse">↗ Mentoria e progresso do aluno</a>
@@ -69,13 +69,13 @@ export function PulsePublicHome() {
       <main className="pulse-container pulse-public-main" id="pulse-public-main">
         <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/xpex/pulse">Minha área de aluno ↗</a></div>
         <PulseHero publicMode />
-        <p className="pulse-public-disclosure">Curadoria editorial conferida em 30/12/2026. Links para as fontes originais; sem feed ao vivo, métricas de audiência ou serviços de IA públicos nesta edição.</p>
+        <p className="pulse-public-disclosure">{feedState === 'synced' ? 'YouTube: metadados consultados na API oficial em '+checkedAt+' · '+liveCount+' vídeos recentes de canais selecionados.' : feedState === 'unavailable' ? 'Atualização automática indisponível neste momento. Exibindo curadoria verificada.' : 'Curadoria editorial verificada · Atualização automática aguarda conexão oficial do YouTube.'} Vídeos permanecem nos canais de origem; sem métricas inventadas ou serviços de IA públicos.</p>
 
-        <nav className="pulse-toolbar" id="pulse-toolbar" aria-label="Filtros e Busca do XPeX Pulse">
+        <nav className="pulse-toolbar" id="pulse-toolbar" aria-label="Filtros e Busca do XPeX Radar">
           <div className="pulse-search-box">
-            <label htmlFor="pulse-search-input" className="sr-only">Busque conteúdos no XPeX Pulse</label>
+            <label htmlFor="pulse-search-input" className="sr-only">Busque conteúdos no XPeX Radar</label>
             <div className="pulse-search-icon" aria-hidden="true">⌕</div>
-            <input id="pulse-search-input" type="search" className="pulse-search-input" placeholder="Busque vídeos, notícias, tecnologias, criadores, temas..." value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" aria-label="Campo de busca de conteúdos no Pulse" />
+            <input id="pulse-search-input" type="search" className="pulse-search-input" placeholder="Busque vídeos, notícias, tecnologias, criadores, temas..." value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" aria-label="Campo de busca de conteúdos no Radar" />
           </div>
           <div className="pulse-categories-rail" role="group" aria-label="Categorias de conteúdo">
             {categories.map(cat => <button key={cat.id} type="button" aria-pressed={category === cat.id} className={`pulse-category-pill ${category === cat.id ? 'is-active' : ''}`} onClick={() => setCategory(cat.id)}><span>{cat.label}</span><span className="pulse-category-count" aria-hidden="true">{cat.id === 'all' ? items.length : items.filter(item => item.category === cat.id).length}</span></button>)}
@@ -94,10 +94,15 @@ export function PulsePublicHome() {
         ) : (
           <>
             <section className="pulse-main-stage-grid" aria-label="Área Principal de Reprodução">
-              <div className="pulse-stage-left-col"><PulseMainPlayer key={selected.id} activeVideo={selected} publicMode /></div>
-              <div className="pulse-stage-right-col"><PulseVideoQueue videos={PUBLIC_PULSE_VIDEOS} activeVideoId={selected.id} onSelectVideo={selectVideo} publicMode /></div>
+              <div className="pulse-stage-left-col"><PulseMainPlayer key={selected?.id ?? "empty"} activeVideo={selected} publicMode /></div>
+              <div className="pulse-stage-right-col"><PulseVideoQueue videos={videos} activeVideoId={selected?.id ?? ""} onSelectVideo={selectVideo} publicMode /></div>
             </section>
-            <PulseCuratedVideos items={PUBLIC_PULSE_VIDEOS} label="Curado" onSelectVideo={selectVideo} />
+            <PulseCuratedVideos items={videos.filter(v => v.label === 'Curado')} label="Curado" onSelectVideo={selectVideo} publicMode />
+            {liveCount > 0 && <PulseCuratedVideos items={videos.filter(v => v.label === 'Atualizado')} label="Atualizado" onSelectVideo={selectVideo} publicMode recent />}
+            <section id="radar-channels" className="pulse-curated-section" aria-label="Canais selecionados no YouTube">
+              <div className="pulse-section-header"><div className="pulse-section-title-group"><h3 className="pulse-section-title">CANAIS DO YOUTUBE</h3><p className="pulse-section-subtitle">Fontes internacionais e brasileiras escolhidas pela relevância educacional. Abra os canais originais e explore suas publicações.</p></div><span className="pulse-label-badge">{RADAR_CHANNELS.length} canais</span></div>
+              <div className="pulse-results-grid">{RADAR_CHANNELS.map(channel => <article className="pulse-result-card" key={channel.id}><span className="pulse-label-badge">YouTube · {channel.language}</span><h4 className="pulse-result-title">{channel.name}</h4><p className="pulse-result-desc">{channel.focus}</p><a className="pulse-action-link" href={channel.url} target="_blank" rel="noopener noreferrer">Abrir canal original ↗</a></article>)}</div>
+            </section>
             <section className="pulse-tri-column-grid" id="pulse-public-news" aria-label="Central de Notícias, Tendências e Tecnologias">
               <div className="pulse-tri-col"><PulseNewsBlock items={PUBLIC_PULSE_NEWS} label="Curado" publicMode /></div>
               <div className="pulse-tri-col"><PulseTrendsBlock items={PUBLIC_PULSE_TRENDS} label="Curado" /></div>
@@ -110,7 +115,7 @@ export function PulsePublicHome() {
             <div id="pulse-public-resources"><PulseResourceGrid cards={PUBLIC_PULSE_RESOURCES} /></div>
           </>
         )}
-        <footer className="pulse-footer-tagline"><p>Mais conhecimento. Mais oportunidades. Um futuro real.</p><p>Referências externas, sem afiliação ou parceria implícita.</p></footer>
+        <footer className="pulse-footer-tagline"><p>Mais conhecimento. Mais oportunidades. Um futuro real.</p><p>Referências externas, sem afiliação ou parceria implícita.</p><p><a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">Termos do YouTube</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacidade Google</a></p></footer>
       </main>
     </div>
   )

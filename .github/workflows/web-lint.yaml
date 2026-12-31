@@ -60,3 +60,7 @@ jobs:
       - name: Public Pulse boundary contract gate
         working-directory: ./apps/web
         run: node --test tests/xpex-pulse-public.contract.test.mjs
+
+      - name: Radar YouTube source and playback policy gate
+        working-directory: ./apps/web
+        run: bun test tests/radar-youtube.contract.test.mjs

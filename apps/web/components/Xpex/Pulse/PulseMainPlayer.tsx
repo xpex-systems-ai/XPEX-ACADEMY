@@ -18,6 +18,7 @@ export function PulseMainPlayer({
 }: PulseMainPlayerProps) {
   const [isSaved, setIsSaved] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [activated, setActivated] = useState(false)
 
   if (!activeVideo || !activeVideo.youtubeId) {
     return (
@@ -29,6 +30,7 @@ export function PulseMainPlayer({
     )
   }
 
+  const embedReady = publicMode && activeVideo.youtubeEmbedAllowed === true && /^[A-Za-z0-9_-]{11}$/.test(activeVideo.youtubeId)
   const handleSave = () => {
     setIsSaved(!isSaved)
     onSaveVideo?.(activeVideo)
@@ -48,7 +50,7 @@ export function PulseMainPlayer({
         <div className="pulse-player-status-bar">
           <div className="pulse-playing-badge">
             <span className="pulse-playing-dot" aria-hidden="true" />
-            <span>{publicMode ? 'VÍDEO SELECIONADO' : 'EM REPRODUÇÃO'}</span>
+            <span>{publicMode ? (activated && embedReady ? 'PLAYER CARREGADO' : 'VÍDEO SELECIONADO') : 'EM REPRODUÇÃO'}</span>
           </div>
           <div className="pulse-player-quality-pill">
             <span>{publicMode ? 'PLAYER ORIGINAL • YOUTUBE' : 'PLAYER OFICIAL • YOUTUBE EMBED'}</span>
@@ -57,9 +59,20 @@ export function PulseMainPlayer({
 
         <div className="pulse-video-aspect-ratio">
           {publicMode ? (
-            <a className="pulse-public-video-link" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">
-              <span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Assistir no YouTube</strong><span>{activeVideo.channelName} · Fonte original</span>
-            </a>
+            embedReady && activated ? <iframe
+              src={`https://www.youtube-nocookie.com/embed/${activeVideo.youtubeId}?autoplay=0&rel=0`}
+              title={activeVideo.title}
+              allow="encrypted-media; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+              className="pulse-iframe-player"
+            /> : embedReady ? (
+              <button type="button" className="pulse-public-video-link" onClick={() => setActivated(true)}><span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Carregar player do YouTube</strong><span>Ao carregar, você se conecta ao YouTube.</span></button>
+            ) : (
+              <a className="pulse-public-video-link" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">
+                <span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Assistir no YouTube</strong><span>{activeVideo.channelName} · Fonte original</span>
+              </a>
+            )
           ) : <iframe
             src={`https://www.youtube-nocookie.com/embed/${activeVideo.youtubeId}?rel=0&modestbranding=1`}
             title={activeVideo.title}
@@ -142,6 +155,7 @@ export function PulseMainPlayer({
         </div>
 
         <p className="pulse-player-description">{activeVideo.description}</p>
+        {publicMode && <a className="pulse-action-link" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">Abrir vídeo no canal original ↗</a>}
       </div>
     </section>
   )

@@ -6,6 +6,8 @@ import type { PulseVideoItem } from '@/types/pulse'
 interface PulseCuratedVideosProps {
   items: PulseVideoItem[]
   label?: string
+  publicMode?: boolean
+  recent?: boolean
   onSelectVideo?: (_video: PulseVideoItem) => void
 }
 
@@ -13,18 +15,20 @@ export function PulseCuratedVideos({
   items,
   label = 'Curado',
   onSelectVideo,
+  publicMode = false,
+  recent = false,
 }: PulseCuratedVideosProps) {
   return (
-    <section className="pulse-curated-section" id="pulse-curated-videos" aria-label="Vídeos Curados de IA">
+    <section className="pulse-curated-section" id={recent ? "radar-recent-videos" : "pulse-curated-videos"} aria-label={recent ? "Vídeos recentes do YouTube" : "Vídeos Curados de IA"}>
       <div className="pulse-section-header">
         <div className="pulse-section-title-group">
           <div className="pulse-section-badge-row">
-            <span className="pulse-badge-accent">ACADEMY SELECTION</span>
+            <span className="pulse-badge-accent">{recent ? 'YOUTUBE · CANAIS SELECIONADOS' : 'ACADEMY SELECTION'}</span>
             <span className="pulse-label-badge">{label}</span>
           </div>
-          <h3 className="pulse-section-title">VÍDEOS CURADOS</h3>
+          <h3 className="pulse-section-title">{recent ? 'VÍDEOS RECENTES' : 'VÍDEOS CURADOS'}</h3>
           <p className="pulse-section-subtitle">
-            Aulas, análises e tutoriais selecionados minuciosamente para maximizar seu tempo.
+            {recent ? 'Vídeos recentes de canais acompanhados, filtrados pelo tema. Consulte o canal de origem.' : 'Aulas, análises e tutoriais selecionados para maximizar seu tempo.'}
           </p>
         </div>
 
@@ -53,7 +57,7 @@ export function PulseCuratedVideos({
                 onSelectVideo?.(video)
               }
             }}
-            aria-label={`Vídeo: ${video.title} por ${video.channelName}. Clique para assistir.`}
+            aria-label={`Vídeo: ${video.title} por ${video.channelName}. ${publicMode ? 'Clique para selecionar.' : 'Clique para assistir.'}`}
           >
             <div className="pulse-curated-thumb">
               <div className="pulse-curated-thumb-bg">
@@ -75,9 +79,9 @@ export function PulseCuratedVideos({
 
               <div className="pulse-curated-footer">
                 <span className="pulse-curated-views">
-                  {video.viewsCountLabel || 'Curadoria XPeX'}
+                  {recent ? (video.publishedAt?.slice(0,10) ?? 'YouTube') : (video.viewsCountLabel || 'Curadoria XPeX')}
                 </span>
-                <span className="pulse-curated-action">Assistir agora →</span>
+                <span className="pulse-curated-action">{publicMode ? 'Selecionar vídeo →' : 'Assistir agora →'}</span>
               </div>
             </div>
           </article>

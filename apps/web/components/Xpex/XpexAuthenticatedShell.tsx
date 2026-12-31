@@ -58,7 +58,7 @@ function StudentNavigation({ organizationSlug, adminAccess = false, onNavigate }
     { label: 'Trilhas', icon: Map, href: '/xpex/trails' },
     { label: 'Atividades', icon: FileText, href: '/xpex/activities' },
     { label: 'GXEON Copilot', icon: BrainCircuit, href: '/xpex/gxeon', isGxeon: true },
-    { label: 'XPeX Pulse', icon: Radio, href: '/xpex/pulse/public' },
+    { label: 'XPeX Radar', icon: Radio, href: '/xpex/pulse/public' },
     { label: 'Laboratório de IA', icon: Bot, href: '/xpex/ai-lab' },
     { label: 'Comunidade', icon: Users, href: '/xpex/community' },
     { label: 'Certificados', icon: Award, href: '/xpex/certificates' },

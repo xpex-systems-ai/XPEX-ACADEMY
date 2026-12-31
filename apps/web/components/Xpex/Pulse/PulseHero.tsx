@@ -2,12 +2,12 @@ import React from 'react'
 
 export function PulseHero({ publicMode = false }: { publicMode?: boolean } = {}) {
   return (
-    <header className="pulse-hero" aria-label="Cabeçalho XPeX Pulse">
+    <header className="pulse-hero" aria-label={publicMode ? "Cabeçalho XPeX Radar" : "Cabeçalho XPeX Pulse"}>
       <div className="pulse-hero-content">
         <div className="pulse-brand-row">
           <div className="pulse-brand-badge">
             <span className="pulse-status-dot" aria-hidden="true" />
-            <span className="pulse-badge-text">{publicMode ? 'PULSE V2 · ACESSO PÚBLICO' : 'LIVE INTELLIGENCE V2'}</span>
+            <span className="pulse-badge-text">{publicMode ? 'RADAR · ACESSO PÚBLICO' : 'LIVE INTELLIGENCE V2'}</span>
           </div>
           <div className="pulse-live-indicator" title="Hub de Mídia e Inteligência Operacional">
             <span className="pulse-radar-wave" aria-hidden="true" />
@@ -16,10 +16,10 @@ export function PulseHero({ publicMode = false }: { publicMode?: boolean } = {})
         </div>
 
         <h1 className="pulse-hero-title">
-          <span className="pulse-title-gradient">XPeX PULSE</span>
+          <span className="pulse-title-gradient">{publicMode ? 'XPeX RADAR' : 'XPeX PULSE'}</span>
         </h1>
         <p className="pulse-hero-tagline">
-          Aprenda. Descubra. Acompanhe o futuro da inteligência artificial.
+          {publicMode ? 'Inteligência que encontra sinais, conecta conhecimento e transforma referências em ação.' : 'Aprenda. Descubra. Acompanhe o futuro da inteligência artificial.'}
         </p>
       </div>
 
