@@ -64,6 +64,16 @@ jobs:
       - name: Test native student and teacher flows
         working-directory: apps/e2e
         run: bunx playwright test 24-xpex-native-review.spec.ts --retries=0
+      - name: Upload synthetic browser evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: academy-course001-browser-evidence
+          path: |
+            apps/e2e/test-results/**/*.png
+            apps/e2e/test-results/**/*.webm
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Clean isolated stack
         if: always()
         run: |

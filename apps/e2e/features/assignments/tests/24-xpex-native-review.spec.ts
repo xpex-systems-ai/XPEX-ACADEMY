@@ -7,7 +7,7 @@ import { BASE_URL, ORG_SLUG } from '../../../core/instance'
 import { ADMIN_STATE, STUDENT_STATE } from '../../../core/sharedAuth'
 import type { Page } from '@playwright/test'
 
-test.use({ storageState: STUDENT_STATE })
+test.use({ storageState: STUDENT_STATE, video: 'on' })
 
 async function scenario(label: string, autoGrading: boolean): Promise<Scenario> {
   const s = await setupScenario(label, {
@@ -76,6 +76,7 @@ test('teacher returns a submission; native student resubmits without spending a 
     const teacher = await teacherContext.newPage()
     // Use the actual localized review control, rather than the legacy
     // published-image page object's unrelated English stat label.
+    teacher.on('pageerror', error => console.log('teacher page error:', error.name, error.message.slice(0, 250)))
     teacher.on('response', response => {
       const url = new URL(response.url())
       if (url.origin === new URL(BASE_URL).origin && (url.pathname.includes('/assignments/') || url.pathname.startsWith('/api/auth/'))) {
@@ -89,6 +90,7 @@ test('teacher returns a submission; native student resubmits without spending a 
     } catch (error) {
       console.log('teacher route:', new URL(teacher.url()).pathname, 'headings:', await teacher.getByRole('heading').allTextContents())
       console.log('teacher visible status:', (await teacher.getByRole('status').allTextContents()).slice(0, 5))
+      console.log('teacher page text (synthetic lab):', (await teacher.locator('body').innerText()).slice(0, 2000))
       throw error
     }
     await evaluate.click()
@@ -112,5 +114,90 @@ test('teacher returns a submission; native student resubmits without spending a 
     expect(resubmitted.returned_for_review).toBe(false)
   } finally {
     await teacherContext.close()
+  }
+})
+
+
+// Evidence-only traversal of real native UI on a synthetic 11-lesson course.
+// The course is named LAB; neither lessons nor certificate are production content.
+// Enrollment uses the genuine launch endpoint; study, completion and exam use UI.
+test('complete synthetic Course 001 through real browser and verify the certificate', async ({ page }, testInfo) => {
+  test.setTimeout(240_000)
+  const title = 'Inteligência Artificial — Course 001 LAB'
+  const s = await setupScenario('full-journey', {
+    courseName: title,
+    assignmentTitle: 'Prova final LAB',
+    autoGrading: true,
+    allowRetries: true,
+    maxRetries: 2,
+    tasks: [{ title: 'What is 2+2?', assignment_type: 'SHORT_ANSWER', contents: TaskContents.shortAnswer(['4'], 'exact') }],
+  })
+  const lessons: string[] = []
+  for (let i = 1; i <= 11; i++) {
+    const label = 'Aula LAB ' + String(i).padStart(2, '0')
+    const chapterId = i === 1 ? s.seeded.chapterId : (await req('POST', '/chapters/', s.adminToken, {
+      name: 'Módulo LAB ' + i, description: 'Conteúdo sintético de homologação', org_id: s.org.id, course_id: s.seeded.courseId,
+    })).id
+    await req('POST', '/activities/?coursechapter_id=' + chapterId + '&org_id=' + s.org.id, s.adminToken, {
+      name: label, activity_type: 'TYPE_DYNAMIC', activity_sub_type: 'SUBTYPE_DYNAMIC_PAGE',
+      chapter_id: chapterId, published: true,
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Material fictício para validar a navegação e o progresso da aula ' + i + '.' }] }] },
+    })
+    lessons.push(label)
+  }
+  await req('POST', '/certifications/', s.adminToken, {course_id: s.seeded.courseId, config: {template:'gold'}})
+  const enrolled = await req('POST', '/xpex/launch/students/enroll', s.adminToken, {
+    organization_slug: ORG_SLUG, email: s.student.email, course_uuid: s.seeded.courseUuid,
+  })
+  expect(enrolled.status).toBe('enrolled')
+  const courseUrl = BASE_URL + '/xpex/courses/' + s.bareCourseUuid
+  await page.goto(BASE_URL + '/xpex/courses')
+  await expect(page.getByText(title, {exact:true}).first()).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('01-matricula.png')})
+  await page.goto(courseUrl)
+  await expect(page.getByRole('heading',{name:title})).toBeVisible()
+  await expect(page.getByText('0/12 atividades')).toBeVisible()
+  for (let i = 0; i < lessons.length; i++) {
+    await page.getByRole('link', {name:new RegExp('Disponível: aula .*' + lessons[i])}).click()
+    await expect(page.getByRole('heading',{name:lessons[i],exact:true})).toBeVisible()
+    await expect(page.getByText('Material fictício para validar a navegação e o progresso da aula ' + (i+1) + '.',{exact:true})).toBeVisible()
+    await page.getByRole('button',{name:'Marcar como concluída'}).click()
+    await expect(page.getByText('Progresso salvo · aula concluída')).toBeVisible()
+    if (i === 0 || i === 10) await page.screenshot({path:testInfo.outputPath(i===0?'02-primeira-aula.png':'03-onze-aulas.png')})
+    await page.getByRole('link',{name:'Voltar à página do curso'}).click()
+    await expect(page.getByText((i+1) + '/12 atividades')).toBeVisible()
+  }
+  await page.getByRole('link',{name:/Disponível: aula .*Prova final LAB/}).click()
+  await expect(page.getByRole('button',{name:'Enviar avaliação'})).toBeVisible()
+  await answerAndSubmit(page,'5')
+  await expect(page.getByRole('heading',{name:'Reprovado',exact:true})).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('04-reprovado.png')})
+  await page.goto(BASE_URL + '/xpex/certificates')
+  await expect(page.getByText('Seu primeiro certificado começa no primeiro curso')).toBeVisible()
+  await openNativeExam()
+  await page.getByRole('button',{name:'Tentar novamente',exact:true}).click()
+  await answerAndSubmit(page,'4')
+  await expect(page.getByRole('heading',{name:'Aprovado',exact:true})).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('05-aprovado.png')})
+  await page.goto(courseUrl)
+  await expect(page.getByText('12/12 atividades')).toBeVisible()
+  await page.goto(BASE_URL + '/xpex/certificates')
+  const cert = page.locator('article').filter({has:page.getByRole('heading',{name:title})})
+  await expect(cert.getByText('Certificado emitido')).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('06-certificado.png')})
+  const href = await cert.getByRole('link',{name:/Visualizar certificado/}).getAttribute('href')
+  expect(href).toBeTruthy()
+  const verifyUrl = new URL(href!, BASE_URL)
+  expect(verifyUrl.origin).toBe(BASE_URL)
+  const id = decodeURIComponent(verifyUrl.pathname.split('/').at(-2)!)
+  const proof = await req('GET','/certifications/certificate/' + encodeURIComponent(id), null)
+  expect(proof.course.course_uuid).toBe(s.seeded.courseUuid)
+  await page.goto(verifyUrl.toString())
+  await expect(page.getByText(title,{exact:true}).first()).toBeVisible()
+  await page.screenshot({path:testInfo.outputPath('07-verificacao-publica.png')})
+
+  async function openNativeExam() {
+    await page.goto(BASE_URL + '/xpex/courses/' + s.bareCourseUuid + '/learn/' + s.bareActivityUuid)
+    await expect(page.getByRole('heading',{name:'Reprovado',exact:true})).toBeVisible()
   }
 })
