@@ -94,7 +94,8 @@ const isDeployedRuntime = (): boolean =>
   process.env.VERCEL === '1'
   || Boolean(process.env.VERCEL_ENV)
   || process.env.LEARNHOUSE_DEPLOYED === 'true'
-  || (process.env.NODE_ENV === 'production' && process.env.LEARNHOUSE_LOCAL_DEVELOPMENT !== 'true')
+  || (process.env.NODE_ENV === 'production' && process.env.LEARNHOUSE_LOCAL_DEVELOPMENT !== 'true'
+    && !(typeof window !== 'undefined' && isSameLoopbackBrowserOrigin(window.location.origin, getConfig('NEXT_PUBLIC_LEARNHOUSE_BACKEND_URL'))))
 
 const normalizeHostname = (hostname: string): string =>
   hostname.toLowerCase().replace(/^\[|\]$/g, '')
@@ -104,6 +105,20 @@ const isLoopbackHostname = (hostname: string): boolean => {
   return normalized === 'localhost'
     || normalized === '::1'
     || /^127(?:\.\d{1,3}){3}$/.test(normalized)
+}
+
+/** A deployed client bundle can still run on a real loopback lab. Never
+ * exempt a public host, cross-origin backend, credentials or API path. */
+export const isSameLoopbackBrowserOrigin = (browserOrigin: string, backendOrigin: string): boolean => {
+  try {
+    const page = new URL(browserOrigin)
+    const backend = new URL(backendOrigin)
+    return isLoopbackHostname(page.hostname) && isLoopbackHostname(backend.hostname)
+      && page.origin === backend.origin
+      && backend.pathname === '/' && !backend.search && !backend.hash
+      && !backend.username && !backend.password
+      && ['http:', 'https:'].includes(page.protocol)
+  } catch { return false }
 }
 
 export type BackendConfigurationStatus = {

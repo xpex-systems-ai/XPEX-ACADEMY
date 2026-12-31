@@ -134,6 +134,13 @@ async function saveLogin(
 ): Promise<void> {
   const context = await browser.newContext()
   const page = await context.newPage()
+  // Diagnostic statuses only; never log bodies, passwords, headers or tokens.
+  page.on('response', response => {
+    const url = new URL(response.url())
+    if (url.origin === new URL(BASE_URL).origin && url.pathname.startsWith('/api/auth/')) {
+      console.log(`browser auth: ${response.request().method()} ${url.pathname} -> ${response.status()}`)
+    }
+  })
   for (let attempt = 1; attempt <= 3; attempt++) {
     await page.goto(`${BASE_URL}/login`)
     await page.getByRole('textbox', { name: 'Email' }).fill(email)
@@ -143,7 +150,12 @@ async function saveLogin(
       await page.waitForURL((u) => !/\/login(\?|$)/.test(u.toString()), { timeout: 12_000 })
       break
     } catch {
-      if (attempt === 3) throw new Error(`global-setup: login failed for ${email}`)
+      if (attempt === 3) {
+        const cookies = await context.cookies()
+        const names = cookies.filter(cookie => cookie.name.startsWith('LH_')).map(cookie => cookie.name)
+        const current = new URL(page.url())
+        throw new Error(`global-setup: login failed; pathname=${current.pathname}; cookie names=${names.join(',')}`)
+      }
       await page.waitForTimeout(15_000)
     }
   }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { inspectBackendConfiguration } from '../services/config/config.ts'
+import { inspectBackendConfiguration, isSameLoopbackBrowserOrigin } from '../services/config/config.ts'
 
 describe('deployed backend runtime configuration', () => {
   test('rejects missing and localhost upstreams in deployed mode', () => {
@@ -23,6 +23,19 @@ describe('deployed backend runtime configuration', () => {
 
   test('preserves the localhost contract for true local development', () => {
     expect(inspectBackendConfiguration('http://localhost:1338/', false)).toEqual({ configured: true, deployed: false, reason: 'ready' })
+  })
+
+  test('only matching actual loopback browser origins qualify for local-mode client bundles', () => {
+    expect(isSameLoopbackBrowserOrigin('http://localhost:8080', 'http://localhost:8080/')).toBe(true)
+    expect(isSameLoopbackBrowserOrigin('http://127.0.0.1:8080', 'http://127.0.0.1:8080/')).toBe(true)
+    for (const [page, backend] of [
+      ['https://academy.example.com', 'http://localhost:8080/'],
+      ['http://localhost:8080', 'http://localhost:9999/'],
+      ['http://localhost:8080', 'http://example.com/'],
+      ['http://localhost:8080', 'http://localhost:8080/api/v1'],
+      ['http://localhost:8080', 'http://user:password@localhost:8080/'],
+      ['http://localhost:8080', ''],
+    ]) expect(isSameLoopbackBrowserOrigin(page, backend)).toBe(false)
   })
 
   test('can import and inspect missing configuration in deployed mode without throwing', () => {
