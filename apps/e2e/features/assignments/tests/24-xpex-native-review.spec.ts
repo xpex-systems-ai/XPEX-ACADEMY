@@ -77,6 +77,7 @@ test('teacher returns a submission; native student resubmits without spending a 
     // Use the actual localized review control, rather than the legacy
     // published-image page object's unrelated English stat label.
     teacher.on('pageerror', error => console.log('teacher page error:', error.name, error.message.slice(0, 250)))
+    teacher.on('console', message => { if (message.type() === 'error') console.log('teacher console error:', message.text().slice(0, 450)) })
     teacher.on('response', response => {
       const url = new URL(response.url())
       if (url.origin === new URL(BASE_URL).origin && (url.pathname.includes('/assignments/') || url.pathname.startsWith('/api/auth/'))) {
@@ -91,6 +92,11 @@ test('teacher returns a submission; native student resubmits without spending a 
       console.log('teacher route:', new URL(teacher.url()).pathname, 'headings:', await teacher.getByRole('heading').allTextContents())
       console.log('teacher visible status:', (await teacher.getByRole('status').allTextContents()).slice(0, 5))
       console.log('teacher page text (synthetic lab):', (await teacher.locator('body').innerText()).slice(0, 2000))
+      const details = teacher.getByRole('button', { name: /Show technical details|Mostrar detalhes técnicos/i })
+      if (await details.isVisible().catch(() => false)) {
+        await details.click()
+        console.log('teacher error detail (synthetic lab):', (await teacher.locator('body').innerText()).slice(0, 2500))
+      }
       throw error
     }
     await evaluate.click()
@@ -156,7 +162,7 @@ test('complete synthetic Course 001 through real browser and verify the certific
   await page.screenshot({path:testInfo.outputPath('01-matricula.png')})
   await page.goto(courseUrl)
   await expect(page.getByRole('heading',{name:title})).toBeVisible()
-  await expect(page.getByText('0/12 atividades')).toBeVisible()
+  await expect(page.getByRole('region',{name:'Resumo do curso'}).getByText('0/12 atividades',{exact:true})).toBeVisible()
   for (let i = 0; i < lessons.length; i++) {
     await page.getByRole('link', {name:new RegExp('Disponível: aula .*' + lessons[i])}).click()
     await expect(page.getByRole('heading',{name:lessons[i],exact:true})).toBeVisible()
@@ -165,7 +171,7 @@ test('complete synthetic Course 001 through real browser and verify the certific
     await expect(page.getByText('Progresso salvo · aula concluída')).toBeVisible()
     if (i === 0 || i === 10) await page.screenshot({path:testInfo.outputPath(i===0?'02-primeira-aula.png':'03-onze-aulas.png')})
     await page.getByRole('link',{name:'Voltar à página do curso'}).click()
-    await expect(page.getByText((i+1) + '/12 atividades')).toBeVisible()
+    await expect(page.getByRole('region',{name:'Resumo do curso'}).getByText((i+1) + '/12 atividades',{exact:true})).toBeVisible()
   }
   await page.getByRole('link',{name:/Disponível: aula .*Prova final LAB/}).click()
   await expect(page.getByRole('button',{name:'Enviar avaliação'})).toBeVisible()
@@ -180,7 +186,7 @@ test('complete synthetic Course 001 through real browser and verify the certific
   await expect(page.getByRole('heading',{name:'Aprovado',exact:true})).toBeVisible()
   await page.screenshot({path:testInfo.outputPath('05-aprovado.png')})
   await page.goto(courseUrl)
-  await expect(page.getByText('12/12 atividades')).toBeVisible()
+  await expect(page.getByRole('region',{name:'Resumo do curso'}).getByText('12/12 atividades',{exact:true})).toBeVisible()
   await page.goto(BASE_URL + '/xpex/certificates')
   const cert = page.locator('article').filter({has:page.getByRole('heading',{name:title})})
   await expect(cert.getByText('Certificado emitido')).toBeVisible()
