@@ -63,7 +63,7 @@ export function PulsePublicHome() {
           <a href="/login?next=%2Fxpex%2Fpulse">↗ Área do aluno</a>
         </nav>
         <a className="pulse-public-back" href="https://xpex-smartbio.onrender.com/">← SmartBio</a>
-        <div className="pulse-public-legal"><span>XPeX Academy AI</span><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/blob/dev/LICENSE">Licença AGPL-3.0</a><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY">Código-fonte correspondente</a></div>
+        <div className="pulse-public-legal"><span>XPeX Academy AI</span><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/blob/feat/xpex-pulse-public-native-20261230/LICENSE">Licença AGPL-3.0</a><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/tree/feat/xpex-pulse-public-native-20261230">Código-fonte correspondente</a></div>
       </aside>
       <main className="pulse-container pulse-public-main" id="pulse-public-main">
         <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/login?next=%2Fxpex%2Fpulse">Entrar como aluno ↗</a></div>
