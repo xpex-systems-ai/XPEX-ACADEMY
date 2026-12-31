@@ -155,6 +155,7 @@ gate="""
         auth_request /__xpex_lab_ready;
         proxy_pass http://127.0.0.1:9000;
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
     }
     # Import operations exist only in stage-only mode. Do not send them to Next.
     location = /__xpex_lab_upload { return 403; }
@@ -162,8 +163,67 @@ gate="""
     location = /__xpex_lab_inspect { return 403; }
     location = /__xpex_lab_write_probe { return 403; }
 """
-p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+template.replace(anchor,anchor+"\n"+gate))
+configured = template.replace(anchor, anchor+"\n"+gate)
+# Render terminates TLS before Nginx. Pin upstream host and forwarding headers:
+# trustHostHeader must never rely on a client-supplied Host/Forwarded value.
+if configured.count("proxy_set_header Host $host;") < 4:
+    raise SystemExit("XPEX_M01_LAB blocked: upstream host anchors missing")
+configured = configured.replace("proxy_set_header Host $host;", """proxy_set_header Host xpex-academy-m01-lab.onrender.com;
+        proxy_set_header X-Forwarded-Host xpex-academy-m01-lab.onrender.com;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header Forwarded "";""")
+configured = configured.replace("proxy_set_header X-Forwarded-Proto $scheme;", "proxy_set_header X-Forwarded-Proto https;")
+p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+configured)
 PY
+# Fix Next.js private SSR routing only in this container: the public gateway
+# remains cookie-protected; server-to-API calls use the existing loopback API.
+python - <<'PY'
+import json, re
+from pathlib import Path
+p = Path("/app/web/server.js")
+source = p.read_text()
+pattern = r"(?m)^const nextConfig = (\{[^\n]+\})$"
+matches = list(re.finditer(pattern, source))
+if len(matches) != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: standalone config anchor mismatch")
+m = matches[0]
+config = json.loads(m.group(1))
+if not isinstance(config.get("experimental"), dict):
+    raise SystemExit("XPEX_M01_LAB blocked: Next experimental config missing")
+config["experimental"]["trustHostHeader"] = True
+source = source[:m.start(1)] + json.dumps(config,separators=(",",":")) + source[m.end(1):]
+p.write_text(source)
+PY
+cat > /app/xpex_m01_lab_local_api.cjs <<'NODE'
+"use strict";
+const publicOrigin = "https://xpex-academy-m01-lab.onrender.com";
+if (process.env.XPEX_M01_LAB_LEAN_RUNTIME !== "1" ||
+    process.env.XPEX_M01_STAGE_MODE !== "0" ||
+    (process.env.NEXT_PUBLIC_LEARNHOUSE_BACKEND_URL || "").replace(/\/+$/, "") !== publicOrigin) {
+  throw new Error("XPEX_M01_LAB blocked: unexpected server API configuration");
+}
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = function labLocalApiFetch(input, init) {
+  let url;
+  try {
+    url = new URL(input instanceof Request ? input.url : input);
+  } catch {
+    return originalFetch(input, init);
+  }
+  // No host suffixes, no arbitrary URL, no client-side runtime config changes.
+  if (url.origin !== publicOrigin || url.username || url.password || url.hash ||
+      !url.pathname.startsWith("/api/v1/")) {
+    return originalFetch(input, init);
+  }
+  const target = new URL("http://127.0.0.1:9000");
+  target.pathname = url.pathname;
+  target.search = url.search;
+  const mapped = input instanceof Request ? new Request(target, input) : target;
+  // Preserve native credentials, method, body, signal, headers, Next init.
+  // Do not follow a backend redirect to another host with credentials.
+  return originalFetch(mapped, { ...init, redirect: "manual" });
+};
+NODE
 # Only the explicit lab runtime uses a lean supervisor. Keep the upstream
 # startup/migration/disabled-job logic intact. No PM2/uv subprocess wrappers.
 python - <<'PY'
@@ -190,7 +250,7 @@ lean = """# Start services under the isolated lab's lightweight shell supervisor
 export MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 python /app/xpex_m01_lab_gate.py &
 gate_pid=$!
-(cd /app/web && exec env PORT=8000 HOSTNAME=127.0.0.1 NODE_OPTIONS='--max-old-space-size=160 --max-semi-space-size=8' node server-wrapper.js) &
+(cd /app/web && exec env PORT=8000 HOSTNAME=127.0.0.1 NODE_OPTIONS='--max-old-space-size=160 --max-semi-space-size=8 --require=/app/xpex_m01_lab_local_api.cjs' node server-wrapper.js) &
 web_pid=$!
 (cd /app/api && exec .venv/bin/uvicorn app:app --host 127.0.0.1 --port 9000 --workers 1 --timeout-keep-alive 5) &
 api_pid=$!
