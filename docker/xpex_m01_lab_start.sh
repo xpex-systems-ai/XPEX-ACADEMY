@@ -54,6 +54,14 @@ gate="""
         proxy_pass http://127.0.0.1:9444;
         proxy_set_header Host $host;
     }
+    location = /__xpex_lab_import {
+        client_max_body_size 11m;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_read_timeout 260s;
+        proxy_send_timeout 60s;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
+    }
     location = /__xpex_lab_verify {
         internal;
         auth_request off;
