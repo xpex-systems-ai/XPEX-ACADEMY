@@ -1,0 +1,70 @@
+name: Course001 Browser Lab
+permissions:
+  contents: read
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/course001-browser-lab.yml"
+      - "apps/e2e/features/assignments/tests/24-xpex-native-review.spec.ts"
+jobs:
+  browser:
+    if: startsWith(github.head_ref, 'lab/course001-browser-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      E2E_BASE_URL: http://localhost:8080
+      E2E_PORT: '8080'
+      E2E_ADMIN_PASSWORD: E2eTestAdmin!234
+      E2E_INSTALL_NAME: course001-browser
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Build reviewed branch locally (never push image)
+        run: |
+          git rev-parse HEAD
+          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t xpex-course001-browser:lab .
+      - name: Build CLI
+        working-directory: apps/cli
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Generate disposable local stack
+        run: |
+          node apps/cli/dist/bin/learnhouse.js setup --ci --no-start --name course001-browser --domain localhost --port 8080 --admin-email admin@school.dev --admin-password "$E2E_ADMIN_PASSWORD" --org-name "XPeX E2E Lab" --org-slug default
+          cd "$HOME/.learnhouse/course001-browser"
+          cat > docker-compose.override.yml <<'COMPOSE'
+          services:
+            learnhouse-app:
+              image: xpex-course001-browser:lab
+              pull_policy: never
+          COMPOSE
+          docker compose up -d
+          cid="$(docker compose ps -q learnhouse-app)"
+          test "$(docker inspect --format '{{.Image}}' "$cid")" = "$(docker image inspect --format '{{.Id}}' xpex-course001-browser:lab)"
+          for i in $(seq 1 150); do
+            if curl -fsS http://localhost:8080/api/v1/health >/dev/null && curl -fsS http://localhost:8080/api/v1/orgs/slug/default >/dev/null; then exit 0; fi
+            sleep 3
+          done
+          docker compose ps
+          exit 1
+      - name: Install Playwright
+        working-directory: apps/e2e
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+      - name: Test native student and teacher flows
+        working-directory: apps/e2e
+        run: bunx playwright test 24-xpex-native-review.spec.ts --retries=0
+      - name: Clean isolated stack
+        if: always()
+        run: |
+          dir="$HOME/.learnhouse/course001-browser"
+          if [ -f "$dir/docker-compose.yml" ]; then
+            cd "$dir"
+            docker compose down -v
+          fi
