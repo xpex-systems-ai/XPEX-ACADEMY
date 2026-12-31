@@ -155,6 +155,22 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
     return null;
   }
 
+  // A verified database record may predate the current certificate template.
+  // Do not let absent presentation metadata crash verification or invent a type/date.
+  const config = certificateData.certification?.config ?? {};
+  const textValue = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const certificationName = textValue(config.certification_name);
+  const certificationDescription = textValue(config.certification_description);
+  const certificationType = textValue(config.certification_type);
+  const certificatePattern = textValue(config.certificate_pattern);
+  const certificateInstructor = textValue(config.certificate_instructor);
+  const issuedAt = textValue(certificateData.certificate_user.creation_date) || textValue(certificateData.certificate_user.created_at);
+  const issuedDate = issuedAt ? new Date(issuedAt) : null;
+  const formattedDate = issuedDate && !Number.isNaN(issuedDate.getTime())
+    ? issuedDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    : null;
+  const hasPrintableMetadata = Boolean(certificationName && certificationDescription && certificationType && certificatePattern && formattedDate);
+
   const qrCodeLink = getUriWithOrg(org?.org_slug || '', `/certificates/${certificateData.certificate_user.user_certification_uuid}/verify`);
 
   return (
@@ -188,20 +204,20 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
             <div className="bg-white rounded-2xl p-6 nice-shadow">
               <h2 className="text-xl font-semibold text-gray-900 mb-4">Certificate Preview</h2>
               <div className="max-w-2xl mx-auto" id="certificate-preview">
-                <CertificatePreview
-                  certificationName={certificateData.certification.config.certification_name}
-                  certificationDescription={certificateData.certification.config.certification_description}
-                  certificationType={certificateData.certification.config.certification_type}
-                  certificatePattern={certificateData.certification.config.certificate_pattern}
-                  certificateInstructor={certificateData.certification.config.certificate_instructor}
-                  certificateId={certificateData.certificate_user.user_certification_uuid}
-                  awardedDate={new Date(certificateData.certificate_user.created_at).toLocaleDateString('en-US', {
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric'
-                  })}
-                  qrCodeLink={qrCodeLink}
-                />
+                {hasPrintableMetadata ? (
+                  <CertificatePreview
+                    certificationName={certificationName}
+                    certificationDescription={certificationDescription}
+                    certificationType={certificationType}
+                    certificatePattern={certificatePattern}
+                    certificateInstructor={certificateInstructor}
+                    certificateId={certificateData.certificate_user.user_certification_uuid}
+                    awardedDate={formattedDate ?? undefined}
+                    qrCodeLink={qrCodeLink}
+                  />
+                ) : (
+                  <p className="text-gray-600">Certificate record verified. The original certificate template is unavailable.</p>
+                )}
               </div>
             </div>
 
@@ -307,7 +323,7 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
                   <label className="block text-sm font-medium text-gray-700 mb-1">Certification Type</label>
                   <div className="bg-gray-50 p-3 rounded-lg">
                     <span className="text-gray-900 capitalize">
-                      {certificateData.certification.config.certification_type.replace('_', ' ')}
+                      {certificationType ? certificationType.replace(/_/g, ' ') : 'Not specified'}
                     </span>
                   </div>
                 </div>
@@ -316,22 +332,16 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
                   <label className="block text-sm font-medium text-gray-700 mb-1">Awarded Date</label>
                   <div className="bg-gray-50 p-3 rounded-lg">
                     <span className="text-gray-900">
-                      {new Date(certificateData.certificate_user.created_at).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
+                      {formattedDate ?? 'Not specified'}
                     </span>
                   </div>
                 </div>
 
-                {certificateData.certification.config.certificate_instructor && (
+                {certificateInstructor && (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Instructor</label>
                     <div className="bg-gray-50 p-3 rounded-lg">
-                      <span className="text-gray-900">{certificateData.certification.config.certificate_instructor}</span>
+                      <span className="text-gray-900">{certificateInstructor}</span>
                     </div>
                   </div>
                 )}
@@ -347,7 +357,7 @@ const CertificateVerificationPage: React.FC<CertificateVerificationPageProps> = 
                 <li>• Certificate verified against our secure database</li>
                 <li>• QR code contains verification link</li>
                 <li>• Certificate ID is cryptographically secure</li>
-                <li>• Timestamp verified and authenticated</li>
+                {formattedDate && <li>• Issue date supplied by the certificate record</li>}
               </ul>
             </div>
           </div>

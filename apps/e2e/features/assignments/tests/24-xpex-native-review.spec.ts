@@ -205,7 +205,11 @@ test('complete synthetic Course 001 through real browser and verify the certific
   const proof = await req('GET','/certifications/certificate/' + encodeURIComponent(id), null)
   expect(proof.course.course_uuid).toBe(s.seeded.courseUuid)
   await page.goto(verifyUrl.toString())
+  await expect(page.getByText('Certificate Verified',{exact:true})).toBeVisible()
   await expect(page.getByText(title,{exact:true}).first()).toBeVisible()
+  // Legacy gold template does not include type or printable design metadata.
+  await expect(page.getByText('Certificate record verified. The original certificate template is unavailable.')).toBeVisible()
+  await expect(page.getByText('Not specified',{exact:true}).first()).toBeVisible()
   await page.screenshot({path:testInfo.outputPath('07-verificacao-publica.png')})
 
   async function openNativeExam() {
