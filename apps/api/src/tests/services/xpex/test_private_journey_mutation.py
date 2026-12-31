@@ -99,3 +99,29 @@ async def test_legacy_submission_cannot_be_moved_into_private_exam(
             )
         assert denied.value.status_code == 403
     assert user_submission.assignment_id == assignment.id
+
+
+@pytest.mark.asyncio
+async def test_private_assessment_configuration_and_tasks_immutable(
+    db, course, activity, assignment, assignment_task, admin_user, mock_request,
+):
+    from src.db.courses.assignments import AssignmentTaskUpdate, AssignmentUpdate
+
+    course.public = False
+    activity.activity_type = ActivityTypeEnum.TYPE_ASSIGNMENT
+    activity.activity_sub_type = ActivitySubTypeEnum.SUBTYPE_ASSIGNMENT_ANY
+    activity.extra_metadata = {"xpex_journey": {"schema": JOURNEY_SCHEMA, "role": "avaliacao"}}
+    db.add(course)
+    db.add(activity)
+    await db.commit()
+    with pytest.raises(HTTPException) as denied:
+        await assignments.update_assignment(mock_request, assignment.assignment_uuid,
+                                            AssignmentUpdate(passing_score=1), admin_user, db)
+    assert denied.value.status_code == 403
+    with pytest.raises(HTTPException) as denied:
+        await assignments.update_assignment_task(mock_request, assignment_task.assignment_task_uuid,
+                                                 AssignmentTaskUpdate(contents={"correct_answers": ["wrong"]}), admin_user, db)
+    assert denied.value.status_code == 403
+    result = await assignments.update_assignment(mock_request, assignment.assignment_uuid,
+                                                 AssignmentUpdate(published=False), admin_user, db)
+    assert result.published is False

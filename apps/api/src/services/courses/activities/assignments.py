@@ -59,7 +59,10 @@ from src.services.courses.certifications import (
 )
 from src.services.trail.trail import check_trail_presence
 from src.services.webhooks.dispatch import dispatch_webhooks
-from src.services.xpex.module_journey import require_journey_assignment_access
+from src.services.xpex.module_journey import (
+    require_journey_assignment_access,
+    require_private_journey_editor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -806,7 +809,8 @@ async def create_assignment(
     assignment.creation_date = str(_local_now_naive())
     assignment.update_date = str(_local_now_naive())
     assignment.org_id = course.org_id
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Insert Assignment in DB
     db_session.add(assignment)
@@ -916,9 +920,11 @@ async def update_assignment(
     # RBAC check
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
 
-    identity_fields = ("org_id", "course_id", "chapter_id", "activity_id")
-    if was_private and any(getattr(assignment_object, key) not in (None, getattr(assignment, key)) for key in identity_fields):
-        raise HTTPException(status_code=403, detail="Private assignment identity cannot be changed")
+    if was_private:
+        await require_private_journey_editor({"xpex_journey": {}}, course, current_user, db_session)
+        for key, value in assignment_object.model_dump(exclude_unset=True).items():
+            if key not in {"published", "update_date"} and value is not None and value != getattr(assignment, key):
+                raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
     # Update only the fields that were passed in
     for var, value in vars(assignment_object).items():
         if value is not None:
@@ -952,7 +958,8 @@ async def delete_assignment(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1014,7 +1021,8 @@ async def delete_assignment_from_activity_uuid(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # RBAC check
     await authorize_assignment_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
@@ -1050,7 +1058,8 @@ async def create_assignment_task(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1221,7 +1230,8 @@ async def put_assignment_task_reference_file(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Check for activity
     statement = select(Activity).where(Activity.id == assignment.activity_id)
@@ -1371,7 +1381,8 @@ async def update_assignment_task(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
@@ -1429,7 +1440,8 @@ async def delete_assignment_task(
             detail="Assignment not found",
         )
 
-    await require_journey_assignment_access(assignment, current_user, db_session)
+    if await require_journey_assignment_access(assignment, current_user, db_session):
+        raise HTTPException(status_code=403, detail="Private assessment authoring requires a revised controlled package")
 
     # Check if course exists
     statement = select(Course).where(Course.id == assignment.course_id)
