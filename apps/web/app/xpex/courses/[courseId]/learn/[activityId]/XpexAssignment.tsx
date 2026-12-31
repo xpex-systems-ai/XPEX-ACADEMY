@@ -23,6 +23,7 @@ import {
   concealCachedQuizAnswers,
   getAssessmentProgress,
   getAttemptNumber,
+  getSubmissionVersion,
 } from '@/lib/assignments/assessment-flow'
 
 function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: string; courseUuid: string }) {
@@ -31,7 +32,7 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
   const taskSubmissions = useAssignmentTaskSubmissions()
   const assignment = useAssignments() as any
   const queryClient = useQueryClient()
-  const [result, setResult] = useState<any>(null)
+  const [storedResult, setResult] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resultRequest, setResultRequest] = useState(0)
@@ -44,6 +45,9 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
   )
   const assignmentObject = assignment?.assignment_object
   const currentAttempt = getAttemptNumber(submission)
+  const currentVersion = getSubmissionVersion(submission)
+  const result = storedResult && getSubmissionVersion(storedResult) === currentVersion ? storedResult : null
+  const returned = status === "PENDING" && !!submission?.[0]?.returned_for_review
   const maxAttempts = Number(assignmentObject?.max_retries || 0)
   const canRetry =
     !!assignmentObject?.allow_retries &&
@@ -70,10 +74,11 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
     if (!graded || !userId || !accessToken) return
     let active = true
     setError(null)
+    setResult(null)
     getFinalGrade(userId, assignmentUuid, accessToken)
       .then(response => {
         if (!active) return
-        if (response.success) setResult(response.data)
+        if (response.success && getSubmissionVersion(response.data) === currentVersion) setResult(response.data)
         else setError('Não foi possível carregar o resultado.')
       })
       .catch(() => {
@@ -82,14 +87,14 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
     return () => {
       active = false
     }
-  }, [accessToken, assignmentUuid, graded, resultRequest, userId])
+  }, [accessToken, assignmentUuid, currentVersion, graded, resultRequest, userId])
 
   const submit = async () => {
     if (!progress.ready || busy || !accessToken || !window.confirm('Enviar respostas para correção final?')) return
     setBusy(true)
     setError(null)
     try {
-      const response = await submitAssignmentForGrading(assignmentUuid, accessToken, currentAttempt)
+      const response = await submitAssignmentForGrading(assignmentUuid, accessToken, currentVersion)
       if (!response.success) {
         setError(response.data?.detail || 'Não foi possível enviar a avaliação.')
         return
@@ -107,7 +112,7 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
     setBusy(true)
     setError(null)
     try {
-      const response = await retryAssignmentSubmission(assignmentUuid, accessToken, currentAttempt)
+      const response = await retryAssignmentSubmission(assignmentUuid, accessToken, currentVersion)
       if (response.success) {
         await refresh(true)
         setResult(null)
@@ -124,13 +129,13 @@ function AssessmentActions({ assignmentUuid, courseUuid }: { assignmentUuid: str
   if (graded && !result) return <section className="xpex-card" aria-live="polite"><p className="xpex-label">Resultado persistido</p>{error ? <><p role="alert">{error}</p><button type="button" onClick={() => setResultRequest(value => value + 1)}>Tentar carregar novamente</button></> : <p>Carregando resultado…</p>}</section>
   if (graded && result) return <section className="xpex-card" aria-live="polite"><p className="xpex-label">Resultado persistido</p><h2>{result.passed ? 'Aprovado' : 'Reprovado'}</h2><p><strong>{result.percentage_display}</strong> · mínimo {result.passing_threshold}%</p>{result.tasks?.map((task: any) => <p key={task.assignment_task_uuid}>{task.description}: {task.percentage_display} — {task.feedback}</p>)}{error ? <p role="alert">{error}</p> : null}<div className="flex gap-3">{canRetry ? <button type="button" disabled={busy} onClick={retry}>{busy ? 'Preparando…' : 'Tentar novamente'}</button> : null}<Link href={`/xpex/courses/${courseUuid.replace('course_', '')}`}>Voltar ao curso</Link></div></section>
   if (awaitingReview) return <section className="xpex-card" aria-live="polite"><p className="xpex-label">Avaliação enviada</p><h2>Aguardando correção</h2><p>Suas respostas estão salvas. O resultado aparecerá aqui depois da avaliação.</p><Link href={`/xpex/courses/${courseUuid.replace('course_', '')}`}>Voltar ao curso</Link></section>
-  return <section className="xpex-card"><p>{progressText}</p><button type="button" disabled={!progress.ready || busy} aria-busy={busy} onClick={submit}>{busy ? 'Corrigindo…' : 'Enviar avaliação'}</button>{!progress.ready ? <p>Salve todas as respostas para habilitar o envio.</p> : null}{error ? <p role="alert">{error}</p> : null}</section>
+  return <section className="xpex-card">{returned ? <p role="status"><strong>Avaliação devolvida para correção.</strong> Revise as respostas e reenvie sem consumir outra tentativa.</p> : null}<p>{progressText}</p><button type="button" disabled={!progress.ready || busy} aria-busy={busy} onClick={submit}>{busy ? 'Corrigindo…' : 'Enviar avaliação'}</button>{!progress.ready ? <p>Salve todas as respostas para habilitar o envio.</p> : null}{error ? <p role="alert">{error}</p> : null}</section>
 }
 
 function AssessmentContent({ assignmentUuid, courseUuid }: { assignmentUuid: string; courseUuid: string }) {
   const submission = useAssignmentSubmission()
-  const attemptNumber = getAttemptNumber(submission)
-  return <AssignmentsTaskProvider key={`${assignmentUuid}-attempt-${attemptNumber}`}><AssignmentStudentActivity /><AssessmentActions assignmentUuid={assignmentUuid} courseUuid={courseUuid} /></AssignmentsTaskProvider>
+  const version = getSubmissionVersion(submission)
+  return <AssignmentsTaskProvider key={`${assignmentUuid}-version-${version}`}><AssignmentStudentActivity /><AssessmentActions assignmentUuid={assignmentUuid} courseUuid={courseUuid} /></AssignmentsTaskProvider>
 }
 
 export default function XpexAssignment({ activityUuid, courseUuid, orgUuid, orgSlug }: { activityUuid: string; courseUuid: string; orgUuid: string; orgSlug: string }) {

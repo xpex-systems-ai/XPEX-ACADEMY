@@ -199,7 +199,7 @@ function TaskNumberAnswerObject({
       task_submission_grade_feedback: '',
     }
     const res = await handleAssignmentTaskSubmission(
-      { ...values, expected_attempt_number: attemptNumber },
+      { ...values, expected_submission_version: attemptNumber },
       assignmentTaskUUID,
       assignment.assignment_object.assignment_uuid,
       access_token

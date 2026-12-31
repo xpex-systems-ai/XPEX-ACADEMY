@@ -4105,8 +4105,8 @@
         "hint": "Hint",
         "reference_document": "Reference Document",
         "actions": {
-          "reject": "Reject Assignment",
-          "reject_description": "Deletes the submission and lets the student resubmit",
+          "reject": "Return for revision",
+          "reject_description": "Returns the submission for correction without consuming another attempt",
           "set_final_grade": "Set final grade",
           "set_final_grade_description": "Calculates and saves the grade without completing the activity",
           "mark_as_done": "Mark Activity as Done for User",
@@ -4114,7 +4114,8 @@
           "finalize_description": "Sets the final grade and marks the activity as done for the student"
         },
         "toasts": {
-          "reject_success": "Assignment rejected successfully",
+          "reject_success": "Assignment returned for revision",
+          "reject_error": "Could not return the assignment for revision.",
           "finalize_success": "Assignment graded and activity marked as complete"
         }
       },

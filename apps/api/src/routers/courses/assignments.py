@@ -40,6 +40,7 @@ from src.services.courses.activities.assignments import (
     read_user_assignment_task_submissions,
     read_user_assignment_task_submissions_me,
     read_user_assignment_task_submissions_me_batch,
+    resolve_expected_submission_version,
     retry_assignment_submission,
     update_assignment,
     update_assignment_submission,
@@ -53,6 +54,7 @@ class GradeSubmissionBody(BaseModel):
 
     overall_feedback: str | None = None
     expected_attempt_number: int | None = None
+    expected_submission_version: int | None = None
 
 
 _DB_SESSION_DEPENDENCY = Depends(get_db_session)
@@ -560,6 +562,7 @@ async def api_delete_assignment_task_submissions(
     request: Request,
     assignment_task_submission_uuid: str,
     expected_attempt_number: int | None = None,
+    expected_submission_version: int | None = None,
     current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
     db_session=_DB_SESSION_DEPENDENCY,
 ):
@@ -567,7 +570,7 @@ async def api_delete_assignment_task_submissions(
     Delete task submissions for an assignment from a user
     """
     return await delete_assignment_task_submission(
-        request, assignment_task_submission_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
+        request, assignment_task_submission_uuid, current_user, db_session, expected_attempt_number=resolve_expected_submission_version(expected_attempt_number, expected_submission_version)
     )
 
 
@@ -590,6 +593,7 @@ async def api_create_assignment_submissions(
     assignment_uuid: str,
     on_behalf_of_user_id: int | None = None,
     expected_attempt_number: int | None = None,
+    expected_submission_version: int | None = None,
     current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
     db_session=_DB_SESSION_DEPENDENCY,
 ):
@@ -602,7 +606,7 @@ async def api_create_assignment_submissions(
     return await create_assignment_submission(
         request, assignment_uuid, current_user, db_session,
         on_behalf_of_user_id=on_behalf_of_user_id,
-        expected_attempt_number=expected_attempt_number,
+        expected_attempt_number=resolve_expected_submission_version(expected_attempt_number, expected_submission_version),
     )
 
 
@@ -727,6 +731,7 @@ async def api_delete_user_assignment_submissions(
     assignment_uuid: str,
     user_id: int,
     expected_attempt_number: int | None = None,
+    expected_submission_version: int | None = None,
     current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
     db_session=_DB_SESSION_DEPENDENCY,
 ):
@@ -734,7 +739,7 @@ async def api_delete_user_assignment_submissions(
     Delete submissions for an assignment from a user
     """
     return await delete_assignment_submission(
-        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
+        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=resolve_expected_submission_version(expected_attempt_number, expected_submission_version)
     )
 
 
@@ -796,7 +801,7 @@ async def api_final_grade_submission(
         current_user,
         db_session,
         overall_feedback=body.overall_feedback if body else None,
-        expected_attempt_number=body.expected_attempt_number if body else None,
+        expected_attempt_number=resolve_expected_submission_version(body.expected_attempt_number, body.expected_submission_version) if body else None,
     )
 
 
@@ -823,6 +828,7 @@ async def api_retry_assignment_submission(
     request: Request,
     assignment_uuid: str,
     expected_attempt_number: int | None = None,
+    expected_submission_version: int | None = None,
     current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
     db_session=_DB_SESSION_DEPENDENCY,
 ):
@@ -832,7 +838,7 @@ async def api_retry_assignment_submission(
     retry should reject the submission via the existing delete endpoint.
     """
     return await retry_assignment_submission(
-        request, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
+        request, assignment_uuid, current_user, db_session, expected_attempt_number=resolve_expected_submission_version(expected_attempt_number, expected_submission_version)
     )
 
 
@@ -852,6 +858,7 @@ async def api_submission_mark_as_done(
     assignment_uuid: str,
     user_id: int,
     expected_attempt_number: int | None = None,
+    expected_submission_version: int | None = None,
     current_user: PublicUser = _CURRENT_USER_DEPENDENCY,
     db_session=_DB_SESSION_DEPENDENCY,
 ):
@@ -860,7 +867,7 @@ async def api_submission_mark_as_done(
     """
 
     return await mark_activity_as_done_for_user(
-        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=expected_attempt_number
+        request, user_id, assignment_uuid, current_user, db_session, expected_attempt_number=resolve_expected_submission_version(expected_attempt_number, expected_submission_version)
     )
 
 

@@ -49,7 +49,7 @@ export async function applyManualGrade({
         assignment_task_submission_uuid: assignmentTaskSubmissionUUID,
         task_submission: taskSubmissionPayload,
         grade,
-        expected_attempt_number: attemptNumber,
+        expected_submission_version: attemptNumber,
         task_submission_grade_feedback: finalFeedback,
         manually_graded: true,
     }

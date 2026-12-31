@@ -13,6 +13,7 @@ import { Backpack, Calendar, CheckCircle2, Download, EllipsisVertical, Info, Mes
 import Link from 'next/link';
 import React, { useEffect } from 'react'
 import { useTranslation } from 'react-i18next';
+import { getSubmissionVersion } from '@/lib/assignments/assessment-flow';
 
 function AssignmentStudentActivity() {
   const { t } = useTranslation()
@@ -35,6 +36,7 @@ function AssignmentStudentActivity() {
   const currentAttempt = Number(
     (Array.isArray(submission) && submission[0]?.attempt_number) || 1
   );
+  const currentVersion = getSubmissionVersion(submission);
   const attemptClosed = Array.isArray(submission) && submission.length > 0
     && !['PENDING', 'NOT_SUBMITTED'].includes(submission[0].submission_status);
   const showAttemptBadge = allowRetries && currentAttempt > 1;
@@ -201,12 +203,12 @@ function AssignmentStudentActivity() {
               </div>
             )}
             <fieldset className='w-full' disabled={attemptClosed}>
-              {task.assignment_type === 'QUIZ' && <TaskQuizObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'FORM' && <TaskFormObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'CODE' && <TaskCodeObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
-              {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={`${task.assignment_task_uuid}-attempt-${currentAttempt}`} attemptNumber={currentAttempt} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'QUIZ' && <TaskQuizObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'FILE_SUBMISSION' && <TaskFileObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'FORM' && <TaskFormObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'CODE' && <TaskCodeObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'SHORT_ANSWER' && <TaskShortAnswerObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
+              {task.assignment_type === 'NUMBER_ANSWER' && <TaskNumberAnswerObject key={`${task.assignment_task_uuid}-version-${currentVersion}`} attemptNumber={currentVersion} view='student' assignmentTaskUUID={task.assignment_task_uuid} />}
             </fieldset>
           </div>
         )

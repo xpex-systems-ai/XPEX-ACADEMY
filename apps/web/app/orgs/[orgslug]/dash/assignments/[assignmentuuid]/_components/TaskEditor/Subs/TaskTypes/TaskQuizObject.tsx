@@ -264,7 +264,7 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id, attemptNumber = 1 }
         };
 
         if (assignmentTaskUUID) {
-            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_submission_version: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
             if (res.success) {
                 assignmentTaskStateHook({
                     type: 'reload',
@@ -351,7 +351,7 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id, attemptNumber = 1 }
                 manually_graded: false,
             };
 
-            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_submission_version: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
             if (res.success) {
                 getAssignmentTaskSubmissionFromIdentifiedUserUI();
                 toast.success(`Task graded successfully with ${finalGrade} points`);

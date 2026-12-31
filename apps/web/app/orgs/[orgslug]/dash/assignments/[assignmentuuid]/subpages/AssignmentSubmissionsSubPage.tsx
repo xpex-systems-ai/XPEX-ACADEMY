@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import EvaluateAssignment from './Modals/EvaluateAssignment';
+import { getSubmissionVersion } from '@/lib/assignments/assessment-flow';
 import { AssignmentProvider } from '@components/Contexts/Assignments/AssignmentContext';
 import { AssignmentsTaskProvider } from '@components/Contexts/Assignments/AssignmentsTaskContext';
 import AssignmentSubmissionProvider from '@components/Contexts/Assignments/AssignmentSubmissionContext';
@@ -399,6 +400,13 @@ function SubmissionRow({
             className: 'bg-amber-50 text-amber-700',
             icon: <SendHorizonal size={11} />,
         },
+        PENDING: {
+            label: submission.returned_for_review
+                ? t('dashboard.assignments.submissions.status.returned', { defaultValue: 'Returned for revision' })
+                : t('dashboard.assignments.submissions.status.pending', { defaultValue: 'In progress' }),
+            className: 'bg-slate-100 text-slate-700',
+            icon: <RotateCcw size={11} />,
+        },
         GRADED: {
             label: t('dashboard.assignments.submissions.status.graded'),
             className: 'bg-emerald-50 text-emerald-700',
@@ -406,7 +414,8 @@ function SubmissionRow({
         },
     };
 
-    const status = statusConfig[submission.submission_status] || statusConfig['SUBMITTED'];
+    const status = statusConfig[submission.submission_status] || statusConfig['PENDING'];
+    const reviewable = ['SUBMITTED', 'GRADED', 'LATE'].includes(submission.submission_status);
     const submittedDate = new Date(submission.creation_date);
     const dateStr = submittedDate.toLocaleDateString('en-UK', {
         year: 'numeric',
@@ -486,7 +495,7 @@ function SubmissionRow({
             )}
 
             {/* Evaluate button */}
-            <Modal
+            {reviewable && <Modal
                 isDialogOpen={gradeModalOpen}
                 onOpenChange={(open: boolean) => {
                     if (open && !gradeModalOpen) {
@@ -503,7 +512,7 @@ function SubmissionRow({
                     <AssignmentProvider assignment_uuid={'assignment_' + assignment_uuid}>
                         <AssignmentsTaskProvider>
                             <AssignmentSubmissionProvider assignment_uuid={'assignment_' + assignment_uuid}>
-                                <EvaluateAssignment user_id={submission.user_id} attemptNumber={Number(submission.attempt_number || 1)} />
+                                <EvaluateAssignment user_id={submission.user_id} attemptNumber={getSubmissionVersion(submission)} />
                             </AssignmentSubmissionProvider>
                         </AssignmentsTaskProvider>
                     </AssignmentProvider>
@@ -515,7 +524,7 @@ function SubmissionRow({
                         {t('dashboard.assignments.submissions.evaluate')}
                     </div>
                 }
-            />
+            />}
         </div>
     );
 }

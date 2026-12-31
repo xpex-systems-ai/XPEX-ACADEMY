@@ -860,7 +860,9 @@ class TestReviewAttemptLifecycle:
         await db.refresh(proof)
         await db.refresh(task)
         await db.refresh(step)
-        assert result["attempt_number"] == proof.attempt_number == 2
+        assert result["attempt_number"] == proof.attempt_number == 1
+        assert result["submission_version"] == proof.submission_version == 2
+        assert proof.returned_for_review
         assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
         assert proof.grade == task.grade == 0
         assert not task.manually_graded and task.task_submission == {"answer": "x"}
@@ -917,8 +919,9 @@ class TestReviewAttemptLifecycle:
         assert proof.assignment_id == assignment.id
         assert proof.assignmentusersubmission_uuid == source_uuid
         assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
-        assert proof.attempt_number == 2 and proof.grade == 0
-        assert result.assignment_id == target.id and result.attempt_number == 2
+        assert proof.attempt_number == 1 and proof.submission_version == 2 and proof.grade == 0
+        assert result.assignment_id == target.id and result.attempt_number == 1
+        assert result.submission_version == 2
         target_row = (await db.execute(select(AssignmentUserSubmission).where(
             AssignmentUserSubmission.assignment_id == target.id,
             AssignmentUserSubmission.user_id == regular_user.id,
@@ -951,3 +954,59 @@ class TestReviewAttemptLifecycle:
         await db.refresh(duplicate)
         assert first.attempt_number == duplicate.attempt_number == 1
         assert first.submission_status == duplicate.submission_status == AssignmentUserSubmissionStatus.GRADED
+
+    async def test_teacher_return_preserves_student_retry_budget(
+        self, db, regular_user, admin_user, mock_request, assignment,
+    ):
+        from src.services.courses.activities.assignments import (
+            delete_assignment_submission,
+        )
+
+        proof = await _make_user_submission(db, assignment.id, regular_user.id)
+        with patch("src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock):
+            returned = await delete_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid, admin_user, db,
+                expected_attempt_number=1,
+            )
+            assert returned["attempt_number"] == 1 and returned["submission_version"] == 2
+            proof.submission_status = AssignmentUserSubmissionStatus.GRADED
+            db.add(proof)
+            await db.commit()
+            retry = await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=2,
+            )
+        await db.refresh(proof)
+        assert retry["attempt_number"] == proof.attempt_number == 2
+        assert retry["submission_version"] == proof.submission_version == 3
+        assert not proof.returned_for_review
+
+    async def test_conflicting_wire_versions_cannot_mutate_answers(
+        self, db, regular_user, mock_request, assignment, assignment_task,
+    ):
+        from src.db.courses.assignments import AssignmentTaskSubmissionUpdate
+        from src.services.courses.activities.assignments import (
+            handle_assignment_task_submission,
+        )
+
+        proof = await _make_user_submission(
+            db, assignment.id, regular_user.id, status=AssignmentUserSubmissionStatus.PENDING,
+        )
+        proof.submission_version = 2
+        db.add(proof)
+        await db.commit()
+        auth = AsyncMock(side_effect=lambda *args, **kwargs: args[2] == "read")
+        with (
+            patch("src.services.courses.activities.assignments.authorization_verify_based_on_roles", auth),
+            patch("src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await handle_assignment_task_submission(
+                mock_request, assignment_task.assignment_task_uuid,
+                AssignmentTaskSubmissionUpdate(
+                    task_submission={"answer": "stale"},
+                    expected_attempt_number=1, expected_submission_version=2,
+                ),
+                regular_user, db,
+            )
+        assert exc.value.status_code == 409
+        assert not (await db.execute(select(AssignmentTaskSubmission))).scalars().all()

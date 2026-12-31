@@ -19,6 +19,7 @@ import { useLHSession } from '@components/Contexts/LHSessionContext';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics';
+import { getSubmissionVersion } from '@/lib/assignments/assessment-flow';
 
 function EvaluateAssignment({ user_id, attemptNumber: initialAttempt = 1 }: any) {
     // Freeze the attempt displayed by this review. A background refresh must
@@ -49,7 +50,7 @@ function EvaluateAssignment({ user_id, attemptNumber: initialAttempt = 1 }: any)
         (async () => {
             const res = await getFinalGrade(user_id, assignmentUuid, access_token);
             if (cancelled) return;
-            if (res.success && res.data.attempt_number === attemptNumber) {
+            if (res.success && getSubmissionVersion(res.data) === attemptNumber) {
                 setGradePreview(res.data);
                 if (res.data.overall_feedback) {
                     setFeedback(res.data.overall_feedback);
@@ -104,7 +105,7 @@ function EvaluateAssignment({ user_id, attemptNumber: initialAttempt = 1 }: any)
     async function rejectAssignment() {
         const res = await deleteUserSubmission(user_id, assignmentUuid, access_token, attemptNumber)
         if (!res.success) {
-            toast.error(res.data?.detail || t('dashboard.assignments.submissions.toasts.reject_success'))
+            toast.error(res.data?.detail || t('dashboard.assignments.submissions.toasts.reject_error', { defaultValue: 'Could not return assignment for revision.' }))
             return
         }
         toast.success(t('dashboard.assignments.submissions.toasts.reject_success'))

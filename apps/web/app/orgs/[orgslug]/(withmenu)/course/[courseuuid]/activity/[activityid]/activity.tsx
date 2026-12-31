@@ -42,7 +42,7 @@ import { useTranslation } from 'react-i18next'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
 import {
   concealCachedQuizAnswers,
-  getAttemptNumber,
+  getSubmissionVersion,
 } from '@/lib/assignments/assessment-flow'
 
 const ReactConfetti = dynamic(() => import('react-confetti'), { ssr: false })
@@ -63,9 +63,9 @@ const ResourceActivity = lazy(() => import('@components/Objects/Activities/Resou
 
 function AssignmentStudentAttempt() {
   const submission = useAssignmentSubmission()
-  const attemptNumber = getAttemptNumber(submission)
+  const version = getSubmissionVersion(submission)
   return (
-    <AssignmentsTaskProvider key={`assignment-attempt-${attemptNumber}`}>
+    <AssignmentsTaskProvider key={`assignment-version-${version}`}>
       <AssignmentStudentActivity />
     </AssignmentsTaskProvider>
   )
@@ -1454,7 +1454,8 @@ function AssignmentTools(props: {
   const submission = useAssignmentSubmission() as any
   const session = useLHSession() as any;
   const queryClient = useQueryClient();
-  const [gradeData, setGradeData] = React.useState<any>(null);
+  const [storedGradeData, setGradeData] = React.useState<any>(null);
+  const gradeData = storedGradeData && getSubmissionVersion(storedGradeData) === getSubmissionVersion(submission) ? storedGradeData : null;
   const [isGradeModalOpen, setIsGradeModalOpen] = React.useState(false);
   const { width: windowWidth, height: windowHeight } = useWindowSize();
   // Ensures the auto-open-on-mount logic only fires once per page view,
@@ -1466,7 +1467,7 @@ function AssignmentTools(props: {
       const res = await submitAssignmentForGrading(
         props.assignment?.assignment_uuid,
         session.data?.tokens?.access_token,
-        Number(submission?.[0]?.attempt_number || 1)
+        getSubmissionVersion(submission)
       )
       if (res.success) {
         toast.success(t('assignments.assignment_submitted_success'))
@@ -1490,7 +1491,7 @@ function AssignmentTools(props: {
       const res = await retryAssignmentSubmission(
         props.assignment?.assignment_uuid,
         session.data?.tokens?.access_token,
-        Number(submission?.[0]?.attempt_number || 1)
+        getSubmissionVersion(submission)
       );
       if (res.success) {
         toast.success(t('assignments.retry_assignment_success'));
@@ -1522,7 +1523,7 @@ function AssignmentTools(props: {
       props.assignment?.assignment_uuid,
       session.data?.tokens?.access_token
     );
-    if (res.success) {
+    if (res.success && getSubmissionVersion(res.data) === getSubmissionVersion(submission)) {
       // The backend returns a rich grade object: display_grade, points_summary,
       // percentage_display, passed, overall_feedback, etc. We just render it —
       // no client-side math.
@@ -1563,6 +1564,7 @@ function AssignmentTools(props: {
     submission[0].submission_status === 'NOT_SUBMITTED';
   const attemptNumber = submission?.[0]?.attempt_number ?? 1;
   const isRetryAttempt = isAwaitingSubmission && submission?.length > 0 && attemptNumber > 1;
+  const isReturnedForReview = isAwaitingSubmission && !!submission?.[0]?.returned_for_review;
 
   if (isAwaitingSubmission) {
     return (
@@ -1573,7 +1575,9 @@ function AssignmentTools(props: {
         dialogTrigger={
           <div className="bg-cyan-800 rounded-md px-4 nice-shadow flex flex-col p-2.5 text-white hover:cursor-pointer transition delay-150 duration-300 ease-in-out">
             <span className="text-[10px] font-bold mb-1 uppercase">
-              {isRetryAttempt
+              {isReturnedForReview
+                ? t('dashboard.assignments.submissions.status.returned', { defaultValue: 'Returned for revision' })
+                : isRetryAttempt
                 ? t('assignments.attempt_count', { current: attemptNumber })
                 : t('common.status')}
             </span>
@@ -1610,8 +1614,8 @@ function AssignmentTools(props: {
     const passed = gradeData?.passed;
     const feedback = gradeData?.overall_feedback;
     const tasks = gradeData?.tasks as any[] | undefined;
-    const isPassing = passed !== false;
-    const pillBg = isPassing ? 'bg-teal-600' : 'bg-rose-600';
+    const isPassing = passed === true;
+    const pillBg = !gradeData ? 'bg-slate-600' : isPassing ? 'bg-teal-600' : 'bg-rose-600';
     const pillChip = isPassing ? 'bg-white text-teal-800' : 'bg-white text-rose-700';
 
     // Retry availability mirrors the backend's eligibility check: teacher

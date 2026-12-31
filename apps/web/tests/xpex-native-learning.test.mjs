@@ -4,6 +4,7 @@ import {
   concealCachedQuizAnswers,
   getAssessmentProgress,
   getAttemptNumber,
+  getSubmissionVersion,
 } from '../lib/assignments/assessment-flow.ts'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -49,7 +50,7 @@ describe('native XpeX student learning', () => {
     expect(assessment).toContain('getFinalGrade')
     expect(assessment).toContain('retryAssignmentSubmission')
     expect(assessment).toContain('queryKeys.assignments.tasks')
-    expect(assessment).toContain('attemptNumber')
+    expect(assessment).toContain('getSubmissionVersion(submission)')
     expect(assessment).toContain('Aguardando correção')
     expect(assessment).toContain("result.passed ? 'Aprovado' : 'Reprovado'")
     expect(studentActivity).not.toContain('useCourse()')
@@ -118,6 +119,21 @@ describe('native XpeX student learning', () => {
     expect(tasks[0].contents.questions[0].options[0].assigned_right_answer).toBe(true)
     expect(getAttemptNumber([{ attempt_number: 3 }])).toBe(3)
     expect(getAttemptNumber([])).toBe(1)
+  })
+
+  test('keeps pedagogical retry count separate from submission security version', () => {
+    expect(getAttemptNumber([{ attempt_number: 3, submission_version: 4, returned_for_review: true }])).toBe(3)
+    expect(getSubmissionVersion([{ attempt_number: 3, submission_version: 4 }])).toBe(4)
+    expect(getSubmissionVersion({ attempt_number: 3, submission_version: 4 })).toBe(4)
+    expect(getSubmissionVersion([{ attempt_number: 2 }])).toBe(2)
+    expect(getSubmissionVersion([])).toBe(1)
+    const view = read('app/xpex/courses/[courseId]/learn/[activityId]/XpexAssignment.tsx')
+    expect(view).toContain('getSubmissionVersion(response.data) === currentVersion')
+    expect(view).toContain('returned_for_review')
+    expect(view).toContain('sem consumir outra tentativa')
+    const professor = read('app/orgs/[orgslug]/dash/assignments/[assignmentuuid]/subpages/AssignmentSubmissionsSubPage.tsx')
+    expect(professor).toContain("['SUBMITTED', 'GRADED', 'LATE'].includes(submission.submission_status)")
+    expect(professor).toContain('getSubmissionVersion(submission)')
   })
 
   test('loads protected content only through the canonical activity read', () => {

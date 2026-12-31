@@ -64,3 +64,7 @@ jobs:
       - name: Radar YouTube source and playback policy gate
         working-directory: ./apps/web
         run: bun test tests/radar-youtube.contract.test.mjs
+
+      - name: XPeX native learning attempt lifecycle contract
+        working-directory: ./apps/web
+        run: bun test tests/xpex-native-learning.test.mjs

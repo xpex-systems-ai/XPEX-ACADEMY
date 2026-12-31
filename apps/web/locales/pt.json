@@ -3613,7 +3613,9 @@
         "status": {
           "late": "Atrasado",
           "submitted": "Enviado",
-          "graded": "Avaliado"
+          "graded": "Avaliado",
+          "pending": "Em preenchimento",
+          "returned": "Devolvida para correção"
         },
         "submission_label": "Envio",
         "evaluate": "Avaliar",
@@ -3625,16 +3627,17 @@
         "hint": "Dica",
         "reference_document": "Documento de Referência",
         "actions": {
-          "reject": "Rejeitar Tarefa",
+          "reject": "Devolver para correção",
           "set_final_grade": "Definir nota final",
           "mark_as_done": "Marcar Atividade como Concluída para o Usuário",
           "finalize": "Finalizar e Concluir",
-          "reject_description": "Exclui a submissão e permite ao aluno reenviar",
+          "reject_description": "Mantém as respostas e permite revisar e reenviar sem consumir uma tentativa",
           "set_final_grade_description": "Calcula e salva a nota sem concluir a atividade",
           "finalize_description": "Define a nota final e marca a atividade como concluída para o aluno"
         },
         "toasts": {
-          "reject_success": "Tarefa rejeitada com sucesso",
+          "reject_success": "Avaliação devolvida para correção",
+          "reject_error": "Não foi possível devolver a avaliação.",
           "finalize_success": "Tarefa avaliada e atividade marcada como concluída"
         },
         "filters": {
