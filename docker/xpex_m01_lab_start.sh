@@ -193,7 +193,25 @@ if not isinstance(config.get("experimental"), dict):
 config["experimental"]["trustHostHeader"] = True
 source = source[:m.start(1)] + json.dumps(config,separators=(",",":")) + source[m.end(1):]
 p.write_text(source)
+# Next 16.2.9 router-utils prioritizes trustHostHeader, while NextNodeServer
+# attachRequestMeta prioritizes fetchHostname. That mismatch caused the
+# observed external rewrite to https://localhost:8000 on the protected lab.
+package = Path("/app/web/node_modules/next/package.json")
+if json.loads(package.read_text()).get("version") != "16.2.9":
+    raise SystemExit("XPEX_M01_LAB blocked: Next version changed; review routing patch")
+server = Path("/app/web/node_modules/next/dist/server/next-server.js")
+text = server.read_text()
+old = "const initUrl = this.fetchHostname && this.port ? `${protocol}://${this.fetchHostname}:${this.port}${req.url}` : this.nextConfig.experimental.trustHostHeader ? `https://${req.headers.host || 'localhost'}${req.url}` : req.url;"
+new = "const initUrl = this.nextConfig.experimental.trustHostHeader ? `https://xpex-academy-m01-lab.onrender.com${req.url}` : this.fetchHostname && this.port ? `${protocol}://${this.fetchHostname}:${this.port}${req.url}` : req.url;"
+# runMiddleware independently constructs a URL from fetchHostname. Keep
+# its normalized locale, path and query, changing only the pinned origin.
+old_middleware = "url = `${(0, _requestmeta.getRequestMeta)(params.request, 'initProtocol')}://${this.fetchHostname || 'localhost'}:${this.port}${locale ? `/${locale}` : ''}${params.parsed.pathname}${query ? `?${query}` : ''}`;"
+new_middleware = "const middlewareOrigin = this.nextConfig.experimental.trustHostHeader ? 'https://xpex-academy-m01-lab.onrender.com' : `${(0, _requestmeta.getRequestMeta)(params.request, 'initProtocol')}://${this.fetchHostname || 'localhost'}:${this.port}`;\n            url = `${middlewareOrigin}${locale ? `/${locale}` : ''}${params.parsed.pathname}${query ? `?${query}` : ''}`;"
+if text.count(old) != 1 or text.count(old_middleware) != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: Next request metadata or middleware anchor mismatch")
+server.write_text(text.replace(old, new).replace(old_middleware, new_middleware))
 PY
+node --check /app/web/node_modules/next/dist/server/next-server.js
 cat > /app/xpex_m01_lab_local_api.cjs <<'NODE'
 "use strict";
 const publicOrigin = "https://xpex-academy-m01-lab.onrender.com";
