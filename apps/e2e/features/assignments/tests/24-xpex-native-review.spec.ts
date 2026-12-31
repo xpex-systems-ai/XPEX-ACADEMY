@@ -2,7 +2,7 @@
 import { test, expect } from '../../../core/fixtures'
 import { setupScenario, Scenario } from '../scenario'
 import { TaskContents, getUserSubmission } from '../api'
-import { req } from '../../../core/client'
+import { req, login } from '../../../core/client'
 import { BASE_URL, ORG_SLUG } from '../../../core/instance'
 import { ADMIN_STATE, STUDENT_STATE } from '../../../core/sharedAuth'
 import type { Page } from '@playwright/test'
@@ -179,7 +179,11 @@ test('complete synthetic Course 001 through real browser and verify the certific
   await expect(page.getByRole('heading',{name:'Reprovado',exact:true})).toBeVisible()
   await page.screenshot({path:testInfo.outputPath('04-reprovado.png')})
   await page.goto(BASE_URL + '/xpex/certificates')
-  await expect(page.getByText('Seu primeiro certificado começa no primeiro curso')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Seu primeiro certificado começa no primeiro curso',exact:true}).first()).toBeVisible()
+  const studentToken = await login(s.student.email,s.student.password)
+  const afterFail = await req('GET','/certifications/user/all?org_id=' + s.org.id,studentToken)
+  expect(afterFail.filter((entry: any)=>entry.course?.course_uuid===s.seeded.courseUuid)).toHaveLength(0)
+  await page.screenshot({path:testInfo.outputPath('04b-sem-certificado.png')})
   await openNativeExam()
   await page.getByRole('button',{name:'Tentar novamente',exact:true}).click()
   await answerAndSubmit(page,'4')
@@ -188,7 +192,9 @@ test('complete synthetic Course 001 through real browser and verify the certific
   await page.goto(courseUrl)
   await expect(page.getByRole('region',{name:'Resumo do curso'}).getByText('12/12 atividades',{exact:true})).toBeVisible()
   await page.goto(BASE_URL + '/xpex/certificates')
-  const cert = page.locator('article').filter({has:page.getByRole('heading',{name:title})})
+  const afterPass = await req('GET','/certifications/user/all?org_id=' + s.org.id,studentToken)
+  expect(afterPass.filter((entry: any)=>entry.course?.course_uuid===s.seeded.courseUuid)).toHaveLength(1)
+  const cert = page.locator('article').filter({has:page.getByRole('heading',{name:title,exact:true})}).first()
   await expect(cert.getByText('Certificado emitido')).toBeVisible()
   await page.screenshot({path:testInfo.outputPath('06-certificado.png')})
   const href = await cert.getByRole('link',{name:/Visualizar certificado/}).getAttribute('href')
