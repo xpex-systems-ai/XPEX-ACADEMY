@@ -12,8 +12,10 @@ Tests cover:
 - Unknown paths require auth (safe default)
 """
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import MagicMock, AsyncMock
 from fastapi import HTTPException
 
 
@@ -72,19 +74,29 @@ class TestCheckContentAccess:
 
     def _make_db_session(self, course=None, podcast=None):
         session = MagicMock()
-        execute_result = MagicMock()
+
+        def row(value):
+            result = MagicMock()
+            result.scalars.return_value.first.return_value = value
+            return result
+
         if course is not None:
-            execute_result.scalars.return_value.first.return_value = course
-        elif podcast is not None:
-            execute_result.scalars.return_value.first.return_value = podcast
+            # The route now verifies the course, the actual activity, then
+            # its organization. A single mocked course cannot stand in for
+            # the activity or organization relationship.
+            activity = SimpleNamespace(course_id=course.id, org_id=course.org_id, extra_metadata=None)
+            org = SimpleNamespace(org_uuid="org1")
+            membership = SimpleNamespace(user_id=1, org_id=course.org_id)
+            session.execute = AsyncMock(side_effect=[row(course), row(activity), row(org), row(membership)])
         else:
-            execute_result.scalars.return_value.first.return_value = None
-        session.execute = AsyncMock(return_value=execute_result)
+            session.execute = AsyncMock(return_value=row(podcast))
         return session
 
     def _make_course(self, public=True):
         course = MagicMock()
         course.public = public
+        course.id = 11
+        course.org_id = 22
         course.course_uuid = "course_abc"
         return course
 
@@ -260,19 +272,29 @@ class TestS3ContentAccess:
 
     def _make_db_session(self, course=None, podcast=None):
         session = MagicMock()
-        execute_result = MagicMock()
+
+        def row(value):
+            result = MagicMock()
+            result.scalars.return_value.first.return_value = value
+            return result
+
         if course is not None:
-            execute_result.scalars.return_value.first.return_value = course
-        elif podcast is not None:
-            execute_result.scalars.return_value.first.return_value = podcast
+            # The route now verifies the course, the actual activity, then
+            # its organization. A single mocked course cannot stand in for
+            # the activity or organization relationship.
+            activity = SimpleNamespace(course_id=course.id, org_id=course.org_id, extra_metadata=None)
+            org = SimpleNamespace(org_uuid="org1")
+            membership = SimpleNamespace(user_id=1, org_id=course.org_id)
+            session.execute = AsyncMock(side_effect=[row(course), row(activity), row(org), row(membership)])
         else:
-            execute_result.scalars.return_value.first.return_value = None
-        session.execute = AsyncMock(return_value=execute_result)
+            session.execute = AsyncMock(return_value=row(podcast))
         return session
 
     def _make_course(self, public=True):
         course = MagicMock()
         course.public = public
+        course.id = 11
+        course.org_id = 22
         return course
 
     @pytest.mark.asyncio
