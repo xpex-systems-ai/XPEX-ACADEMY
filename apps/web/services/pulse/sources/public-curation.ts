@@ -267,7 +267,6 @@ export const PUBLIC_PULSE_RADAR: PulseRadarItem[] = [
     "url": "https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/",
     "youtubeId": null,
     "source": "OpenAI · guia",
-    "direction": "Em observação",
     "rank": 1
   },
   {
@@ -280,7 +279,6 @@ export const PUBLIC_PULSE_RADAR: PulseRadarItem[] = [
     "url": "https://developers.google.com/machine-learning/crash-course?hl=pt-br",
     "youtubeId": null,
     "source": "Google for Developers",
-    "direction": "Em observação",
     "rank": 2
   },
   {
@@ -293,7 +291,6 @@ export const PUBLIC_PULSE_RADAR: PulseRadarItem[] = [
     "url": "https://learn.microsoft.com/pt-br/training/paths/ai-concepts/",
     "youtubeId": null,
     "source": "Microsoft Learn",
-    "direction": "Em observação",
     "rank": 3
   },
   {
@@ -306,7 +303,6 @@ export const PUBLIC_PULSE_RADAR: PulseRadarItem[] = [
     "url": "https://github.com/microsoft/generative-ai-for-beginners",
     "youtubeId": null,
     "source": "Microsoft · GitHub",
-    "direction": "Em observação",
     "rank": 4
   }
 ]

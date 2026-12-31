@@ -32,3 +32,12 @@ test('editorial content is attributed and lacks fabricated metrics or credential
   for(const forbidden of ['"viewsCountLabel"','"interestPercentage"','"interestScore"','"growthRateLabel"','Bearer ','academy-lab','"publishedRelative"'])assert.ok(!data.includes(forbidden),forbidden)
   assert.ok(data.includes('Curado'))
 })
+
+test('guest Pulse never mounts global authentication, analytics or task providers', () => {
+  const providers = read('components/Providers.tsx')
+  assert.ok(providers.includes("if (isPublicPulsePath(pathname ?? '')) return <>{children}</>"))
+  assert.ok(providers.indexOf("if (isPublicPulsePath(pathname ?? ''))") < providers.indexOf('return <AuthenticatedProviders>'))
+  for (const name of ['SessionProvider','AuthFetchInterceptor','LHSessionProvider','PostHogProvider','BackgroundTasksProvider','QueryClientProvider']) {
+    assert.ok(providers.indexOf('<'+name) > providers.indexOf('function AuthenticatedProviders'), name)
+  }
+})

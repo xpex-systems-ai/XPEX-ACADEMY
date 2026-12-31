@@ -1,5 +1,7 @@
 'use client'
 import React, { useState } from 'react'
+import { usePathname } from 'next/navigation'
+import { isPublicPulsePath } from '@/lib/proxyPaths'
 import '../lib/i18n'
 import { SessionProvider } from '@components/Contexts/AuthContext'
 import LHSessionProvider from '@components/Contexts/LHSessionContext'
@@ -13,6 +15,14 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { makeQueryClient } from '@/lib/query/client'
 
 export default function Providers({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname()
+  // The one public Pulse page is editorial only. Do not mount session refresh,
+  // fetch interception, tracking/replay, background tasks or query cache here.
+  if (isPublicPulsePath(pathname ?? '')) return <>{children}</>
+  return <AuthenticatedProviders>{children}</AuthenticatedProviders>
+}
+
+function AuthenticatedProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => makeQueryClient())
 
   return (
