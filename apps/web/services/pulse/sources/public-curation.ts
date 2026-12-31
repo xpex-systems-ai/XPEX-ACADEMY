@@ -12,6 +12,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": "2024-04-07",
     "url": "https://www.youtube.com/watch?v=wjZofJX0v4M",
     "youtubeId": "wjZofJX0v4M",
+    "thumbnailUrl": "https://i.ytimg.com/vi/wjZofJX0v4M/hqdefault.jpg",
     "channelName": "3Blue1Brown",
     "source": "YouTube / 3Blue1Brown · Conteúdo original em inglês",
     "isFeatured": true,
@@ -26,6 +27,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=sal78ACtGTc",
     "youtubeId": "sal78ACtGTc",
+    "thumbnailUrl": "https://i.ytimg.com/vi/sal78ACtGTc/hqdefault.jpg",
     "channelName": "Sequoia Capital · Andrew Ng",
     "source": "YouTube / Sequoia Capital · Andrew Ng · Conteúdo original em inglês",
     "isFeatured": false,
@@ -40,6 +42,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": "2023-11-22",
     "url": "https://www.youtube.com/watch?v=zjkBMFhNj_g",
     "youtubeId": "zjkBMFhNj_g",
+    "thumbnailUrl": "https://i.ytimg.com/vi/zjkBMFhNj_g/hqdefault.jpg",
     "channelName": "Andrej Karpathy",
     "source": "YouTube / Andrej Karpathy · Conteúdo original em inglês",
     "isFeatured": false,
@@ -54,6 +57,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": "2024-08-01",
     "url": "https://www.youtube.com/watch?v=ea2W8IogX80",
     "youtubeId": "ea2W8IogX80",
+    "thumbnailUrl": "https://i.ytimg.com/vi/ea2W8IogX80/hqdefault.jpg",
     "channelName": "freeCodeCamp.org",
     "source": "YouTube / freeCodeCamp.org · Conteúdo original em inglês",
     "isFeatured": false,
@@ -68,6 +72,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": "2017-10-05",
     "url": "https://www.youtube.com/watch?v=aircAruvnKk",
     "youtubeId": "aircAruvnKk",
+    "thumbnailUrl": "https://i.ytimg.com/vi/aircAruvnKk/hqdefault.jpg",
     "channelName": "3Blue1Brown",
     "source": "YouTube / 3Blue1Brown · Conteúdo original em inglês",
     "isFeatured": false,
@@ -82,6 +87,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": "2024-04-17",
     "url": "https://www.youtube.com/watch?v=sVcwVQRHIc8",
     "youtubeId": "sVcwVQRHIc8",
+    "thumbnailUrl": "https://i.ytimg.com/vi/sVcwVQRHIc8/hqdefault.jpg",
     "channelName": "freeCodeCamp.org",
     "source": "YouTube / freeCodeCamp.org · Conteúdo original em inglês",
     "isFeatured": false,
@@ -96,6 +102,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=7xTGNNLPyMI",
     "youtubeId": "7xTGNNLPyMI",
+    "thumbnailUrl": "https://i.ytimg.com/vi/7xTGNNLPyMI/hqdefault.jpg",
     "channelName": "Andrej Karpathy",
     "source": "YouTube / Andrej Karpathy · Conteúdo original em inglês",
     "queueOrder": 7
@@ -109,6 +116,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=KsHOdr5UYZ0",
     "youtubeId": "KsHOdr5UYZ0",
+    "thumbnailUrl": "https://i.ytimg.com/vi/KsHOdr5UYZ0/hqdefault.jpg",
     "channelName": "MIT OpenCourseWare",
     "source": "YouTube / MIT OpenCourseWare · Conteúdo original em inglês",
     "queueOrder": 8
@@ -122,6 +130,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=nilwEge6jDA",
     "youtubeId": "nilwEge6jDA",
+    "thumbnailUrl": "https://i.ytimg.com/vi/nilwEge6jDA/hqdefault.jpg",
     "channelName": "Curso em Vídeo",
     "source": "YouTube / Curso em Vídeo · Conteúdo original em português",
     "queueOrder": 9
@@ -135,6 +144,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=5tigibIvyFo",
     "youtubeId": "5tigibIvyFo",
+    "thumbnailUrl": "https://i.ytimg.com/vi/5tigibIvyFo/hqdefault.jpg",
     "channelName": "freeCodeCamp.org",
     "source": "YouTube / freeCodeCamp.org · Conteúdo original em inglês",
     "queueOrder": 10
@@ -148,6 +158,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=Zy7EXDONlTY",
     "youtubeId": "Zy7EXDONlTY",
+    "thumbnailUrl": "https://i.ytimg.com/vi/Zy7EXDONlTY/hqdefault.jpg",
     "channelName": "freeCodeCamp.org",
     "source": "YouTube / freeCodeCamp.org · Conteúdo original em inglês",
     "queueOrder": 11
@@ -161,6 +172,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=PqVbypvxDto",
     "youtubeId": "PqVbypvxDto",
+    "thumbnailUrl": "https://i.ytimg.com/vi/PqVbypvxDto/hqdefault.jpg",
     "channelName": "Google DeepMind",
     "source": "YouTube / Google DeepMind · Conteúdo original em inglês",
     "queueOrder": 12
@@ -174,6 +186,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=V04bm-3d6EQ",
     "youtubeId": "V04bm-3d6EQ",
+    "thumbnailUrl": "https://i.ytimg.com/vi/V04bm-3d6EQ/hqdefault.jpg",
     "channelName": "Google DeepMind",
     "source": "YouTube / Google DeepMind · Conteúdo original em inglês",
     "queueOrder": 13
@@ -187,6 +200,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=OhI005_aJkA",
     "youtubeId": "OhI005_aJkA",
+    "thumbnailUrl": "https://i.ytimg.com/vi/OhI005_aJkA/hqdefault.jpg",
     "channelName": "Microsoft Developer",
     "source": "YouTube / Microsoft Developer · Conteúdo original em inglês",
     "queueOrder": 14
@@ -200,6 +214,7 @@ export const PUBLIC_PULSE_VIDEOS: PulseVideoItem[] = [
     "publishedAt": null,
     "url": "https://www.youtube.com/watch?v=RaSxjr6F_eI",
     "youtubeId": "RaSxjr6F_eI",
+    "thumbnailUrl": "https://i.ytimg.com/vi/RaSxjr6F_eI/hqdefault.jpg",
     "channelName": "Curso em Vídeo",
     "source": "YouTube / Curso em Vídeo · Conteúdo original em português",
     "queueOrder": 15

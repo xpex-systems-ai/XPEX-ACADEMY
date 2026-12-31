@@ -75,3 +75,14 @@ test('Radar public feed is server-only and uses a bounded official API with a fi
   assert.ok(player.includes('onClick={() => setActivated(true)}'))
   assert.ok(!read('components/Xpex/Pulse/PulsePublicHome.tsx').includes('YOUTUBE_API_KEY'))
 })
+
+test('every public surface uses original covers with lazy loading and no referrer',()=>{
+  const data=read('services/pulse/sources/public-curation.ts')
+  assert.equal((data.match(/https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/hqdefault\.jpg/g)||[]).length,15)
+  const thumb=read('components/Xpex/Pulse/RadarVideoThumbnail.tsx')
+  assert.ok(thumb.includes('trustedRadarThumbnail(video.thumbnailUrl,video.youtubeId)'))
+  assert.ok(thumb.includes('loading="lazy"'))
+  assert.ok(thumb.includes('referrerPolicy="no-referrer"'))
+  assert.ok(thumb.includes('onError'))
+  for (const component of ['PulsePublicHome','PulseCuratedVideos','PulseVideoQueue','PulseMainPlayer']) assert.ok(read('components/Xpex/Pulse/'+component+'.tsx').includes('<RadarVideoThumbnail'),component)
+})

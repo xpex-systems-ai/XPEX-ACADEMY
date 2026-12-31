@@ -10,6 +10,7 @@ import { PulseTrendsBlock } from './PulseTrendsBlock'
 import { PulseTechBlock } from './PulseTechBlock'
 import { PulseRadarBlock } from './PulseRadarBlock'
 import { PulseResourceGrid } from './PulseResourceGrid'
+import { RadarVideoThumbnail } from './RadarVideoThumbnail'
 import type { PulseItem, PulseVideoItem, PulseCategory } from '@/types/pulse'
 import {
   PUBLIC_PULSE_NEWS, PUBLIC_PULSE_TRENDS,
@@ -69,7 +70,7 @@ export function PulsePublicHome({ videos, feedState, checkedAt, liveCount, candi
       <main className="pulse-container pulse-public-main" id="pulse-public-main">
         <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/xpex/pulse">Minha área de aluno ↗</a></div>
         <PulseHero publicMode />
-        <p className="pulse-public-disclosure">{feedState === 'synced' ? 'YouTube: metadados consultados na API oficial em '+checkedAt+' · '+channelsChecked+'/'+channelsExpected+' canais consultados · '+liveCount+' vídeos recentes revisados · '+candidateCount+' candidatos aguardando curadoria.' : feedState === 'unavailable' ? 'Atualização automática indisponível neste momento. Exibindo curadoria verificada.' : 'Curadoria editorial verificada · Atualização automática aguarda conexão oficial do YouTube.'} Vídeos permanecem nos canais de origem; sem métricas inventadas ou serviços de IA públicos.</p>
+        <p className="pulse-public-disclosure">{feedState === 'synced' ? 'YouTube: metadados consultados na API oficial em '+checkedAt+' · '+channelsChecked+'/'+channelsExpected+' canais consultados · '+liveCount+' vídeos recentes revisados · '+candidateCount+' candidatos aguardando curadoria.' : feedState === 'unavailable' ? 'Atualização automática indisponível neste momento. Exibindo curadoria verificada.' : 'Curadoria editorial verificada · Atualização automática aguarda conexão oficial do YouTube.'} Vídeos e capas são fornecidos pelo YouTube; o player só conecta após seu clique. Sem métricas inventadas ou serviços de IA públicos.</p>
 
         <nav className="pulse-toolbar" id="pulse-toolbar" aria-label="Filtros e Busca do XPeX Radar">
           <div className="pulse-search-box">
@@ -86,6 +87,7 @@ export function PulsePublicHome({ videos, feedState, checkedAt, liveCount, candi
             <div className="pulse-results-header"><h2 className="pulse-results-title">Recursos encontrados</h2><span role="status" className="pulse-results-count">{results.length} itens</span></div>
             {results.length === 0 ? <div className="pulse-empty-state">Nenhum resultado. Experimente outro tema.</div> : <div className="pulse-results-grid">{results.map(item => (
               <article key={item.id} className="pulse-result-card">
+                {item.category === "videos" && <div className="radar-search-cover radar-cover-frame"><RadarVideoThumbnail video={item as PulseVideoItem}/></div>}
                 <span className="pulse-label-badge">{item.label}</span><h3 className="pulse-result-title">{item.title}</h3><p className="pulse-result-desc">{item.description}</p><span className="pulse-result-source">{item.source}</span>
                 {item.category === 'videos' ? <button className="pulse-action-btn-primary" type="button" onClick={() => selectVideo(item as PulseVideoItem)}>Selecionar vídeo</button> : item.url && <a className="pulse-action-link" href={item.url} target="_blank" rel="noopener noreferrer">Abrir fonte ↗</a>}
               </article>
@@ -112,7 +114,7 @@ export function PulsePublicHome({ videos, feedState, checkedAt, liveCount, candi
               <div className="pulse-dual-col"><PulseRadarBlock items={PUBLIC_PULSE_RADAR} label="Curado" publicMode /></div>
               <div className="pulse-dual-col pulse-public-student"><div className="pulse-panel-header"><div className="pulse-panel-title-wrap"><span className="pulse-panel-accent-tag">COPILOT PEDAGÓGICO</span><h3 className="pulse-panel-title">APRENDA COM XARA</h3></div><span className="pulse-label-badge">Área protegida</span></div><p>O progresso acadêmico, a mentoria XARA, avaliações e certificados continuam reservados aos alunos autorizados. Explore a curadoria sem autenticação.</p><a className="pulse-action-btn-primary" href="/xpex/pulse">Abrir mentoria do aluno ↗</a></div>
             </section>
-            <div id="pulse-public-resources"><PulseResourceGrid cards={PUBLIC_PULSE_RESOURCES} /></div>
+            <div id="pulse-public-resources"><PulseResourceGrid cards={PUBLIC_PULSE_RESOURCES} publicMode /></div>
           </>
         )}
         <footer className="pulse-footer-tagline"><p>Mais conhecimento. Mais oportunidades. Um futuro real.</p><p>Referências externas, sem afiliação ou parceria implícita.</p><p><a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">Termos do YouTube</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacidade Google</a></p></footer>

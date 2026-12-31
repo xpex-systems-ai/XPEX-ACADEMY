@@ -5,15 +5,16 @@ import type { PulseResourceCard } from '@/types/pulse'
 
 interface PulseResourceGridProps {
   cards: PulseResourceCard[]
+  publicMode?: boolean
 }
 
-export function PulseResourceGrid({ cards }: PulseResourceGridProps) {
+export function PulseResourceGrid({ cards, publicMode = false }: PulseResourceGridProps) {
   return (
-    <section className="pulse-resource-grid-section" aria-label="Recursos do XPeX Pulse">
+    <section className="pulse-resource-grid-section" aria-label={publicMode ? "Recursos do XPeX Radar" : "Recursos do XPeX Pulse"}>
       <div className="pulse-section-header">
         <div className="pulse-section-title-group">
           <span className="pulse-badge-accent">ARQUITETURA V2</span>
-          <h3 className="pulse-section-title">RECURSOS DO XPEX PULSE</h3>
+          <h3 className="pulse-section-title">{publicMode ? 'RECURSOS DO XPEX RADAR' : 'RECURSOS DO XPEX PULSE'}</h3>
           <p className="pulse-section-subtitle">
             Ambiente completo projetado para transformar informação em domínio prático.
           </p>

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import { RadarVideoThumbnail } from './RadarVideoThumbnail'
 import type { PulseVideoItem } from '@/types/pulse'
 
 interface PulseMainPlayerProps {
@@ -67,10 +68,10 @@ export function PulseMainPlayer({
               referrerPolicy="strict-origin-when-cross-origin"
               className="pulse-iframe-player"
             /> : embedReady ? (
-              <button type="button" className="pulse-public-video-link" onClick={() => setActivated(true)}><span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Carregar player do YouTube</strong><span>Ao carregar, você se conecta ao YouTube.</span></button>
+              <button type="button" className="pulse-public-video-link radar-player-preview" onClick={() => setActivated(true)}><RadarVideoThumbnail video={activeVideo}/><span className="radar-preview-cta"><span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Carregar player do YouTube</strong><span>Ao carregar, você se conecta ao YouTube.</span></span></button>
             ) : (
-              <a className="pulse-public-video-link" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">
-                <span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Assistir no YouTube</strong><span>{activeVideo.channelName} · Fonte original</span>
+              <a className="pulse-public-video-link radar-player-preview" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">
+                <RadarVideoThumbnail video={activeVideo}/><span className="radar-preview-cta"><span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Assistir no YouTube</strong><span>{activeVideo.channelName} · Fonte original</span></span>
               </a>
             )
           ) : <iframe

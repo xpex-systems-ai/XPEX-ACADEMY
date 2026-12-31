@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { RadarVideoThumbnail } from './RadarVideoThumbnail'
 import type { PulseVideoItem } from '@/types/pulse'
 
 interface PulseCuratedVideosProps {
@@ -59,10 +60,10 @@ export function PulseCuratedVideos({
             }}
             aria-label={`Vídeo: ${video.title} por ${video.channelName}. ${publicMode ? 'Clique para selecionar.' : 'Clique para assistir.'}`}
           >
-            <div className="pulse-curated-thumb">
-              <div className="pulse-curated-thumb-bg">
+            <div className={`pulse-curated-thumb ${publicMode ? "radar-cover-frame" : ""}`}>
+              {publicMode ? <RadarVideoThumbnail video={video} /> : <div className="pulse-curated-thumb-bg">
                 <span className="pulse-card-play-btn" aria-hidden="true">▶</span>
-              </div>
+              </div>}
               {video.durationLabel && (
                 <span className="pulse-curated-duration">{video.durationLabel}</span>
               )}
