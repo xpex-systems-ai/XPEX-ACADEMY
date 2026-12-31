@@ -1,13 +1,13 @@
 import React from 'react'
 
-export function PulseHero() {
+export function PulseHero({ publicMode = false }: { publicMode?: boolean } = {}) {
   return (
     <header className="pulse-hero" aria-label="Cabeçalho XPeX Pulse">
       <div className="pulse-hero-content">
         <div className="pulse-brand-row">
           <div className="pulse-brand-badge">
             <span className="pulse-status-dot" aria-hidden="true" />
-            <span className="pulse-badge-text">LIVE INTELLIGENCE V2</span>
+            <span className="pulse-badge-text">{publicMode ? 'PULSE V2 · ACESSO PÚBLICO' : 'LIVE INTELLIGENCE V2'}</span>
           </div>
           <div className="pulse-live-indicator" title="Hub de Mídia e Inteligência Operacional">
             <span className="pulse-radar-wave" aria-hidden="true" />
@@ -35,7 +35,7 @@ export function PulseHero() {
           <div className="pulse-aside-text">
             <span className="pulse-aside-badge">RADAR GLOBAL</span>
             <p className="pulse-aside-motto">
-              CONTEÚDOS REAIS. TENDÊNCIAS ATUALIZADAS. APRENDIZADO CONTÍNUO.
+              {publicMode ? 'FONTES IDENTIFICADAS. CURADORIA EDITORIAL. APRENDIZADO CONTÍNUO.' : 'CONTEÚDOS REAIS. TENDÊNCIAS ATUALIZADAS. APRENDIZADO CONTÍNUO.'}
             </p>
           </div>
         </div>

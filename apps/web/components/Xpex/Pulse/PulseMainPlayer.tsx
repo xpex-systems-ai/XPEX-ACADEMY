@@ -7,12 +7,14 @@ interface PulseMainPlayerProps {
   activeVideo: PulseVideoItem | null
   onAskXara?: (_prompt: string) => void
   onSaveVideo?: (_video: PulseVideoItem) => void
+  publicMode?: boolean
 }
 
 export function PulseMainPlayer({
   activeVideo,
   onAskXara,
   onSaveVideo,
+  publicMode = false,
 }: PulseMainPlayerProps) {
   const [isSaved, setIsSaved] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -46,22 +48,26 @@ export function PulseMainPlayer({
         <div className="pulse-player-status-bar">
           <div className="pulse-playing-badge">
             <span className="pulse-playing-dot" aria-hidden="true" />
-            <span>EM REPRODUÇÃO</span>
+            <span>{publicMode ? 'VÍDEO SELECIONADO' : 'EM REPRODUÇÃO'}</span>
           </div>
           <div className="pulse-player-quality-pill">
-            <span>PLAYER OFICIAL • YOUTUBE EMBED</span>
+            <span>{publicMode ? 'PLAYER ORIGINAL • YOUTUBE' : 'PLAYER OFICIAL • YOUTUBE EMBED'}</span>
           </div>
         </div>
 
         <div className="pulse-video-aspect-ratio">
-          <iframe
+          {publicMode ? (
+            <a className="pulse-public-video-link" href={activeVideo.url ?? `https://www.youtube.com/watch?v=${activeVideo.youtubeId}`} target="_blank" rel="noopener noreferrer">
+              <span aria-hidden="true" className="pulse-public-video-play">▶</span><strong>Assistir no YouTube</strong><span>{activeVideo.channelName} · Fonte original</span>
+            </a>
+          ) : <iframe
             src={`https://www.youtube-nocookie.com/embed/${activeVideo.youtubeId}?rel=0&modestbranding=1`}
             title={activeVideo.title}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
             referrerPolicy="strict-origin-when-cross-origin"
             className="pulse-iframe-player"
-          />
+          />}
         </div>
       </div>
 
@@ -79,7 +85,7 @@ export function PulseMainPlayer({
           </div>
 
           <div className="pulse-player-actions">
-            <button
+            {!publicMode && <button
               type="button"
               className="pulse-btn-xara-action"
               onClick={() => onAskXara?.(`Gostaria de um resumo detalhado e pontos-chave do vídeo "${activeVideo.title}".`)}
@@ -91,7 +97,7 @@ export function PulseMainPlayer({
                 <circle cx="12" cy="12" r="4" />
               </svg>
               <span>Resumir com XARA</span>
-            </button>
+            </button>}
 
             <button
               type="button"

@@ -56,3 +56,7 @@ jobs:
       - name: XPeX V6-003 Polo + student sandbox contract gate
         working-directory: ./apps/web
         run: bun test tests/xpex-v6-003-kelle-branding.test.mjs
+
+      - name: Public Pulse boundary contract gate
+        working-directory: ./apps/web
+        run: node --test tests/xpex-pulse-public.contract.test.mjs

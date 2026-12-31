@@ -7,9 +7,10 @@ import type { PulseRadarItem } from '@/types/pulse'
 interface PulseRadarBlockProps {
   items: PulseRadarItem[]
   label?: string
+  publicMode?: boolean
 }
 
-export function PulseRadarBlock({ items, label = 'Curado' }: PulseRadarBlockProps) {
+export function PulseRadarBlock({ items, label = 'Curado', publicMode = false }: PulseRadarBlockProps) {
   return (
     <section className="pulse-radar-panel" aria-label="Radar de Sinais XPeX">
       <div className="pulse-panel-header">
@@ -32,7 +33,7 @@ export function PulseRadarBlock({ items, label = 'Curado' }: PulseRadarBlockProp
             <div className="pulse-sonar-blip blip-2" />
             <div className="pulse-sonar-blip blip-3" />
           </div>
-          <span className="pulse-radar-legend">Sinais Detectados na Rede XPeX</span>
+          <span className="pulse-radar-legend">{publicMode ? 'Tópicos de curadoria editorial XPeX' : 'Sinais Detectados na Rede XPeX'}</span>
         </div>
 
         <div className="pulse-radar-topics-col">
@@ -67,7 +68,7 @@ export function PulseRadarBlock({ items, label = 'Curado' }: PulseRadarBlockProp
                   {item.url && (
                     <div className="pulse-radar-action-wrap">
                       <Link href={item.url} className="pulse-radar-trail-link">
-                        Explorar trilha correspondente →
+                        {publicMode ? 'Explorar fonte →' : 'Explorar trilha correspondente →'}
                       </Link>
                     </div>
                   )}

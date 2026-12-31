@@ -7,12 +7,14 @@ interface PulseVideoQueueProps {
   videos: PulseVideoItem[]
   activeVideoId: string
   onSelectVideo: (_video: PulseVideoItem) => void
+  publicMode?: boolean
 }
 
 export function PulseVideoQueue({
   videos,
   activeVideoId,
   onSelectVideo,
+  publicMode = false,
 }: PulseVideoQueueProps) {
   const activeIndex = videos.findIndex((v) => v.id === activeVideoId)
   const currentIndexLabel = activeIndex >= 0 ? activeIndex + 1 : 1
@@ -26,7 +28,7 @@ export function PulseVideoQueue({
             {currentIndexLabel}/{videos.length} vídeos
           </span>
         </div>
-        <p className="pulse-queue-subtitle">Clique para reproduzir imediatamente</p>
+        <p className="pulse-queue-subtitle">{publicMode ? 'Escolha um vídeo para abrir na fonte' : 'Clique para reproduzir imediatamente'}</p>
       </div>
 
       <div className="pulse-queue-list" role="list">
@@ -45,11 +47,11 @@ export function PulseVideoQueue({
                   onSelectVideo(video)
                 }
               }}
-              aria-label={`Vídeo ${index + 1}: ${video.title}. ${isActive ? 'Em reprodução no momento.' : 'Clique para reproduzir.'}`}
+              aria-label={`Vídeo ${index + 1}: ${video.title}. ${isActive ? (publicMode ? 'Selecionado.' : 'Em reprodução no momento.') : (publicMode ? 'Clique para selecionar.' : 'Clique para reproduzir.')}`}
             >
               <div className="pulse-queue-thumb-wrapper">
                 <div className="pulse-queue-thumb-overlay">
-                  {isActive ? (
+                  {isActive && !publicMode ? (
                     <span className="pulse-mini-equalizer" aria-hidden="true">
                       <span />
                       <span />

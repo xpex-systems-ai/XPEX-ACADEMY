@@ -1,7 +1,7 @@
 import { getAPIUrl } from './services/config/config'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { isPublicBetaPath, isPublicBrandAsset, tenantScopedPath } from './lib/proxyPaths'
+import { isPublicBetaPath, isPublicBrandAsset, isPublicPulsePath, tenantScopedPath } from './lib/proxyPaths'
 import { isPublicRootRequest } from './lib/proxyHosts'
 
 // =============================================================================
@@ -223,6 +223,11 @@ export default async function proxy(req: NextRequest) {
   // remains available even when the API is down. Configured apex hosts are
   // checked after instance metadata is loaded below.
   if (isPublicRootRequest(pathname, fullhost, [])) {
+    return NextResponse.next()
+  }
+
+  // Single explicit guest route: no session, tenant metadata, or private feed.
+  if (isPublicPulsePath(pathname)) {
     return NextResponse.next()
   }
 

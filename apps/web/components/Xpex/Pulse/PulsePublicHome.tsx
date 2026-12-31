@@ -1,0 +1,116 @@
+'use client'
+
+import React, { useMemo, useState } from 'react'
+import { PulseHero } from './PulseHero'
+import { PulseMainPlayer } from './PulseMainPlayer'
+import { PulseVideoQueue } from './PulseVideoQueue'
+import { PulseCuratedVideos } from './PulseCuratedVideos'
+import { PulseNewsBlock } from './PulseNewsBlock'
+import { PulseTrendsBlock } from './PulseTrendsBlock'
+import { PulseTechBlock } from './PulseTechBlock'
+import { PulseRadarBlock } from './PulseRadarBlock'
+import { PulseResourceGrid } from './PulseResourceGrid'
+import type { PulseItem, PulseVideoItem, PulseCategory } from '@/types/pulse'
+import {
+  PUBLIC_PULSE_VIDEOS, PUBLIC_PULSE_NEWS, PUBLIC_PULSE_TRENDS,
+  PUBLIC_PULSE_TECH, PUBLIC_PULSE_RADAR, PUBLIC_PULSE_RESOURCES,
+} from '@services/pulse/sources/public-curation'
+import './pulse.css'
+
+const categories: { id: PulseCategory; label: string }[] = [
+  { id: 'all', label: 'Todos' }, { id: 'videos', label: 'Vídeos de IA' },
+  { id: 'news', label: 'Notícias e fontes' }, { id: 'trends', label: 'Tendências' },
+  { id: 'tech', label: 'Tecnologias' }, { id: 'radar', label: 'Radar XPeX' },
+]
+const items: PulseItem[] = [
+  ...PUBLIC_PULSE_VIDEOS, ...PUBLIC_PULSE_NEWS, ...PUBLIC_PULSE_TRENDS,
+  ...PUBLIC_PULSE_TECH, ...PUBLIC_PULSE_RADAR,
+]
+const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+
+export function PulsePublicHome() {
+  const [selected, setSelected] = useState<PulseVideoItem>(PUBLIC_PULSE_VIDEOS[0])
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState<PulseCategory>('all')
+  const results = useMemo(() => {
+    const words = normalize(query).split(/\s+/).filter(Boolean)
+    return items.filter(item => (category === 'all' || item.category === category) &&
+      words.every(word => normalize([item.title, item.description, item.source ?? ''].join(' ')).includes(word)))
+  }, [query, category])
+  const showResults = query.trim().length > 0 || category !== 'all'
+  function selectVideo(video: PulseVideoItem) {
+    setSelected(video)
+    setQuery('')
+    setCategory('all')
+    requestAnimationFrame(() => document.getElementById('pulse-main-player')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+  }
+
+  return (
+    <div className="pulse-public-layout">
+      <a className="pulse-public-skip" href="#pulse-public-main">Pular conteúdo</a>
+      <aside className="pulse-public-sidebar" aria-label="Navegação XPeX Pulse">
+        <a className="pulse-public-brand" href="/xpex/pulse/public">
+          <span aria-hidden="true" className="pulse-public-brand-mark">X</span>
+          <span><strong>XPeX PULSE</strong><small>XPeX ACADEMY AI</small></span>
+        </a>
+        <p>DESCOBERTA DE IA</p>
+        <nav>
+          <a className="is-active" href="#pulse-public-main">⌁ XPeX Pulse</a>
+          <a href="#pulse-main-player">▷ Vídeos</a>
+          <a href="#pulse-curated-videos">▦ Curadoria</a>
+          <a href="#pulse-public-news">◉ Radar e notícias</a>
+          <a href="#pulse-public-resources">✦ Recursos</a>
+          <a href="/login?next=%2Fxpex%2Fpulse">↗ Área do aluno</a>
+        </nav>
+        <a className="pulse-public-back" href="https://xpex-smartbio.onrender.com/">← SmartBio</a>
+        <div className="pulse-public-legal"><span>XPeX Academy AI</span><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY/blob/dev/LICENSE">Licença AGPL-3.0</a><a href="https://github.com/xpex-systems-ai/XPEX-ACADEMY">Código-fonte correspondente</a></div>
+      </aside>
+      <main className="pulse-container pulse-public-main" id="pulse-public-main">
+        <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/login?next=%2Fxpex%2Fpulse">Entrar como aluno ↗</a></div>
+        <PulseHero publicMode />
+        <p className="pulse-public-disclosure">Curadoria editorial conferida em 30/12/2026. Links para as fontes originais; sem feed ao vivo, métricas de audiência ou serviços de IA públicos nesta edição.</p>
+
+        <nav className="pulse-toolbar" id="pulse-toolbar" aria-label="Filtros e Busca do XPeX Pulse">
+          <div className="pulse-search-box">
+            <label htmlFor="pulse-search-input" className="sr-only">Busque conteúdos no XPeX Pulse</label>
+            <div className="pulse-search-icon" aria-hidden="true">⌕</div>
+            <input id="pulse-search-input" type="search" className="pulse-search-input" placeholder="Busque vídeos, notícias, tecnologias, criadores, temas..." value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" aria-label="Campo de busca de conteúdos no Pulse" />
+          </div>
+          <div className="pulse-categories-rail" role="group" aria-label="Categorias de conteúdo">
+            {categories.map(cat => <button key={cat.id} type="button" aria-pressed={category === cat.id} className={`pulse-category-pill ${category === cat.id ? 'is-active' : ''}`} onClick={() => setCategory(cat.id)}><span>{cat.label}</span><span className="pulse-category-count" aria-hidden="true">{cat.id === 'all' ? items.length : items.filter(item => item.category === cat.id).length}</span></button>)}
+          </div>
+        </nav>
+        {showResults ? (
+          <section className="pulse-search-results" aria-label="Resultados da busca">
+            <div className="pulse-results-header"><h2 className="pulse-results-title">Recursos encontrados</h2><span role="status" className="pulse-results-count">{results.length} itens</span></div>
+            {results.length === 0 ? <div className="pulse-empty-state">Nenhum resultado. Experimente outro tema.</div> : <div className="pulse-results-grid">{results.map(item => (
+              <article key={item.id} className="pulse-result-card">
+                <span className="pulse-label-badge">{item.label}</span><h3 className="pulse-result-title">{item.title}</h3><p className="pulse-result-desc">{item.description}</p><span className="pulse-result-source">{item.source}</span>
+                {item.category === 'videos' ? <button className="pulse-action-btn-primary" type="button" onClick={() => selectVideo(item as PulseVideoItem)}>Selecionar vídeo</button> : item.url && <a className="pulse-action-link" href={item.url} target="_blank" rel="noopener noreferrer">Abrir fonte ↗</a>}
+              </article>
+            ))}</div>}
+          </section>
+        ) : (
+          <>
+            <section className="pulse-main-stage-grid" aria-label="Área Principal de Reprodução">
+              <div className="pulse-stage-left-col"><PulseMainPlayer key={selected.id} activeVideo={selected} publicMode /></div>
+              <div className="pulse-stage-right-col"><PulseVideoQueue videos={PUBLIC_PULSE_VIDEOS} activeVideoId={selected.id} onSelectVideo={selectVideo} publicMode /></div>
+            </section>
+            <PulseCuratedVideos items={PUBLIC_PULSE_VIDEOS} label="Curado" onSelectVideo={selectVideo} />
+            <section className="pulse-tri-column-grid" id="pulse-public-news" aria-label="Central de Notícias, Tendências e Tecnologias">
+              <div className="pulse-tri-col"><PulseNewsBlock items={PUBLIC_PULSE_NEWS} label="Curado" publicMode /></div>
+              <div className="pulse-tri-col"><PulseTrendsBlock items={PUBLIC_PULSE_TRENDS} label="Curado" /></div>
+              <div className="pulse-tri-col"><PulseTechBlock items={PUBLIC_PULSE_TECH} label="Curado" /></div>
+            </section>
+            <section className="pulse-dual-bottom-grid" aria-label="Radar XPeX e acesso do aluno">
+              <div className="pulse-dual-col"><PulseRadarBlock items={PUBLIC_PULSE_RADAR} label="Curado" publicMode /></div>
+              <div className="pulse-dual-col pulse-public-student"><div className="pulse-panel-header"><div className="pulse-panel-title-wrap"><span className="pulse-panel-accent-tag">COPILOT PEDAGÓGICO</span><h3 className="pulse-panel-title">APRENDA COM XARA</h3></div><span className="pulse-label-badge">Área protegida</span></div><p>O progresso acadêmico, a mentoria XARA, avaliações e certificados continuam reservados aos alunos autorizados. Explore a curadoria sem autenticação.</p><a className="pulse-action-btn-primary" href="/login?next=%2Fxpex%2Fpulse">Entrar na área do aluno ↗</a></div>
+            </section>
+            <div id="pulse-public-resources"><PulseResourceGrid cards={PUBLIC_PULSE_RESOURCES} /></div>
+          </>
+        )}
+        <footer className="pulse-footer-tagline"><p>Mais conhecimento. Mais oportunidades. Um futuro real.</p><p>Referências externas, sem afiliação ou parceria implícita.</p></footer>
+      </main>
+    </div>
+  )
+}
