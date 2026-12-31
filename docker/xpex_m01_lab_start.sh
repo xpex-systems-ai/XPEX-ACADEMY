@@ -8,13 +8,6 @@ set -eu
 [ "${PORT:-}" = 10000 ] && [ "${WEB_PORT:-8000}" = 8000 ] && [ "${LEARNHOUSE_PORT:-9000}" = 9000 ] || { echo "XPEX_M01_LAB blocked: unexpected public/internal ports"; exit 99; }
 export HOSTNAME=127.0.0.1
 
-# Isolated ephemeral cache for authentication rate limits and sessions.
-# Learning records remain in Neon. Do not connect to any other product's cache.
-[ "${LEARNHOUSE_REDIS_CONNECTION_STRING:-}" = redis://127.0.0.1:6379/0 ] || { echo "XPEX_M01_LAB blocked: isolated Redis required"; exit 99; }
-redis-server --bind 127.0.0.1 --port 6379 --protected-mode yes --save "" --appendonly no --maxmemory 32mb --maxmemory-policy noeviction --daemonize yes
-[ "$(redis-cli -h 127.0.0.1 -p 6379 ping)" = PONG ] || { echo "XPEX_M01_LAB blocked: Redis unavailable"; exit 99; }
-echo "XPEX_M01_LAB Redis loopback ready"
-
 # The name and branch of the PostgreSQL database must be explicit.
 python - <<'PY'
 import os
@@ -31,6 +24,66 @@ if (
 ):
     raise SystemExit("XPEX_M01_LAB blocked: unexpected database target")
 PY
+# A temporary import-only execution mode avoids running a second heavy Python
+# process alongside the Academy on the 512 MiB free service. No learner UI,
+# API, Redis or frontend is started in this mode. Health describes ONLY the
+# import gateway, not Academy application readiness.
+if [ "${XPEX_M01_STAGE_MODE:-0}" = 1 ]; then
+    cat > /etc/nginx/conf.d/default.conf <<'NGINX'
+limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;
+server {
+    listen 10000;
+    listen [::]:10000;
+    server_name localhost;
+    auth_request /__xpex_lab_verify;
+    location = /__xpex_lab_enter {
+        auth_request off;
+        client_max_body_size 1k;
+        limit_req zone=xpex_lab_gate burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:9444;
+    }
+    location = /__xpex_lab_verify {
+        internal;
+        auth_request off;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+    }
+    location = /api/v1/health {
+        auth_request off;
+        proxy_pass http://127.0.0.1:9444/__xpex_stage_health;
+    }
+    location = /__xpex_lab_import {
+        client_max_body_size 11m;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_read_timeout 260s;
+        proxy_send_timeout 60s;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
+    }
+    location = /__xpex_lab_inspect {
+        client_max_body_size 1k;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_read_timeout 45s;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
+    }
+    location / { return 403; }
+}
+NGINX
+    python /app/xpex_m01_lab_gate.py &
+    echo "XPEX_M01_LAB stage-only: Academy UI and API stopped; private import gateway only"
+    exec nginx -g 'daemon off;'
+fi
+# Isolated ephemeral cache for authentication rate limits and sessions.
+# Learning records remain in Neon. Do not connect to any other product's cache.
+[ "${LEARNHOUSE_REDIS_CONNECTION_STRING:-}" = redis://127.0.0.1:6379/0 ] || { echo "XPEX_M01_LAB blocked: isolated Redis required"; exit 99; }
+redis-server --bind 127.0.0.1 --port 6379 --protected-mode yes --save "" --appendonly no --maxmemory 32mb --maxmemory-policy noeviction --daemonize yes
+[ "$(redis-cli -h 127.0.0.1 -p 6379 ping)" = PONG ] || { echo "XPEX_M01_LAB blocked: Redis unavailable"; exit 99; }
+echo "XPEX_M01_LAB Redis loopback ready"
+
 # Ensure direct internal API traffic cannot bypass nginx. This modifies only
 # the runtime container copy for the explicit isolated review service.
 python - <<'PY'
@@ -60,14 +113,6 @@ gate="""
         limit_req_status 429;
         proxy_pass http://127.0.0.1:9444;
         proxy_set_header Host $host;
-    }
-    location = /__xpex_lab_import {
-        client_max_body_size 11m;
-        proxy_pass http://127.0.0.1:9444;
-        proxy_read_timeout 260s;
-        proxy_send_timeout 60s;
-        proxy_set_header Cookie $http_cookie;
-        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
     }
     location = /__xpex_lab_verify {
         internal;

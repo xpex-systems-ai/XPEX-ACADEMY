@@ -28,6 +28,7 @@ def authorized(token: str) -> bool:
     expected = os.getenv("XPEX_M01_STAGE_OPERATOR_KEY", "")
     return (
         os.getenv("XPEX_M01_IMPORT_ENABLE") == "1"
+        and os.getenv("XPEX_M01_STAGE_MODE") == "1"
         and len(expected) >= 32
         and len(token) <= 128
         and hmac.compare_digest(token.encode(), expected.encode())
@@ -45,8 +46,8 @@ def stage_target() -> tuple[list[str], dict[str, str]]:
         raise ValueError("Exact lab target required")
     if not re.fullmatch(r"[1-9][0-9]{0,11}", values[3]):
         raise ValueError("Exact lab operator required")
-    if os.getenv("XPEX_M01_LAB_LEAN_RUNTIME") != "1":
-        raise ValueError("Standalone lab required")
+    if os.getenv("XPEX_M01_LAB_LEAN_RUNTIME") != "1" or os.getenv("XPEX_M01_STAGE_MODE") != "1":
+        raise ValueError("Standalone stage mode required")
     if os.getenv("XPEX_M01_R2_ENABLED") != "true":
         raise ValueError("Runtime R2 must be configured")
     write_key = os.getenv("XPEX_M01_STAGE_R2_ACCESS_KEY_ID", "")

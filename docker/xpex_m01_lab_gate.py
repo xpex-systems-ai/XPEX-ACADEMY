@@ -4,12 +4,13 @@ import hmac
 import os
 import secrets
 import socket
+import subprocess
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from xpex_m01_lab_import import ZIP_SIZE, authorized, import_package
+from xpex_m01_lab_import import LOCK, ZIP_SIZE, authorized, import_package, stage_target
 
 COOKIE = "xpex_m01_lab"
 TTL = 7200
@@ -70,6 +71,14 @@ class GateHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == ENTER:
             self.respond(200, PAGE, {"Content-Type": "text/html; charset=utf-8"})
+        elif self.path == "/__xpex_stage_health":
+            try:
+                stage_target()
+                if os.getenv("XPEX_M01_IMPORT_ENABLE") != "1" or len(os.getenv("XPEX_M01_STAGE_OPERATOR_KEY", "")) < 32:
+                    raise ValueError("Stage not configured")
+                self.respond(200, b'{"mode":"stage","ready":true}', {"Content-Type": "application/json"})
+            except ValueError:
+                self.respond(503)
         elif self.path == "/__xpex_lab_ready":
             try:
                 with socket.create_connection(("127.0.0.1", 6379), timeout=1) as redis:
@@ -94,6 +103,9 @@ class GateHandler(BaseHTTPRequestHandler):
         if self.path == "/__xpex_lab_import":
             self.do_import()
             return
+        if self.path == "/__xpex_lab_inspect":
+            self.do_inspect()
+            return
         if self.path != ENTER:
             self.respond(404)
             return
@@ -117,12 +129,43 @@ class GateHandler(BaseHTTPRequestHandler):
         })
 
 
-    def do_import(self) -> None:
+    def stage_authorized(self) -> bool:
         try:
             cookie = SimpleCookie()
             cookie.load(self.headers.get("Cookie", ""))
             token = cookie[COOKIE].value if COOKIE in cookie else ""
-            if not verify_cookie(self.key, token) or not authorized(self.headers.get("X-XPeX-Stage-Key", "")):
+            return verify_cookie(self.key, token) and authorized(self.headers.get("X-XPeX-Stage-Key", ""))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def do_inspect(self) -> None:
+        if not self.stage_authorized():
+            self.respond(403)
+            return
+        if not LOCK.acquire(blocking=False):
+            self.respond(409, b"IMPORT_BUSY")
+            return
+        try:
+            if self.headers.get("Content-Length", "0") != "0":
+                self.respond(400)
+                return
+            stage_target()
+            proc = subprocess.run(
+                ["/app/api/.venv/bin/python", "/app/xpex_m01_lab_inspect.py"],
+                cwd="/app/api", capture_output=True, timeout=40, check=False,
+            )
+            if proc.returncode or len(proc.stdout) > 8192:
+                self.respond(409, b"INSPECTION_BLOCKED")
+                return
+            self.respond(200, proc.stdout, {"Content-Type": "application/json"})
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            self.respond(409, b"INSPECTION_BLOCKED")
+        finally:
+            LOCK.release()
+
+    def do_import(self) -> None:
+        try:
+            if not self.stage_authorized():
                 self.respond(403)
                 return
             length = int(self.headers.get("Content-Length", "0"))
