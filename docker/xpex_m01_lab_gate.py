@@ -1,6 +1,8 @@
 """Loopback-only gate for the explicit M01 review deployment, not production."""
 import hashlib
 import hmac
+import json
+import re
 import os
 import secrets
 import socket
@@ -109,6 +111,9 @@ class GateHandler(BaseHTTPRequestHandler):
         if self.path == "/__xpex_lab_inspect":
             self.do_inspect()
             return
+        if self.path == "/__xpex_lab_write_probe":
+            self.do_write_probe()
+            return
         if self.path != ENTER:
             self.respond(404)
             return
@@ -164,6 +169,50 @@ class GateHandler(BaseHTTPRequestHandler):
             self.respond(200, proc.stdout, {"Content-Type": "application/json"})
         except (OSError, ValueError, subprocess.TimeoutExpired):
             self.respond(409, b"INSPECTION_BLOCKED")
+        finally:
+            LOCK.release()
+
+    def do_write_probe(self) -> None:
+        if not self.stage_authorized():
+            self.respond(403)
+            return
+        if not LOCK.acquire(blocking=False):
+            self.respond(409, b"IMPORT_BUSY")
+            return
+        try:
+            if self.headers.get("Content-Length", "0") != "0":
+                self.respond(400)
+                return
+            _, environment = stage_target()
+            proc = subprocess.run(
+                ["/app/api/.venv/bin/python", "/app/xpex_m01_lab_write_probe.py"],
+                cwd="/app/api", env=environment, capture_output=True, timeout=65, check=False,
+            )
+            if len(proc.stdout) > 2048 or not proc.stdout:
+                self.respond(409, b"WRITE_PROBE_BLOCKED")
+                return
+            # Only a structured allowlist leaves the process, never raw output.
+            payload = json.loads(proc.stdout)
+            state = payload.get("status")
+            if state == "WRITE_READBACK_OK":
+                key = payload.get("key", "")
+                sha = payload.get("sha256", "")
+                size = payload.get("size")
+                if not re.fullmatch(r"_homologacao/m01-stage-write-probe-[0-9a-f]{24}\.txt", key) or not re.fullmatch(r"[0-9a-f]{64}", sha) or size != 23:
+                    raise ValueError("Unexpected write probe result")
+                result = {"status": state, "key": key, "sha256": sha, "size": size}
+            elif state == "S3_CLIENT_ERROR":
+                code = payload.get("code", "")
+                result = {"status":state, "code":code if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",code) else "Unknown",
+                          "http": payload.get("http") if isinstance(payload.get("http"),int) else None}
+            elif state == "WRITE_PROBE_BLOCKED":
+                result = {"status": state}
+            else:
+                raise ValueError("Unexpected write probe result")
+            self.respond(200 if proc.returncode == 0 and result["status"] == "WRITE_READBACK_OK" else 409,
+                         json.dumps(result).encode(), {"Content-Type": "application/json"})
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            self.respond(409, b"WRITE_PROBE_BLOCKED")
         finally:
             LOCK.release()
 

@@ -118,6 +118,7 @@ COPY ./docker/start.sh /app/start.sh
 COPY ./docker/xpex_m01_lab_gate.py /app/xpex_m01_lab_gate.py
 COPY ./docker/xpex_m01_lab_import.py /app/xpex_m01_lab_import.py
 COPY ./docker/xpex_m01_lab_inspect.py /app/xpex_m01_lab_inspect.py
+COPY ./docker/xpex_m01_lab_write_probe.py /app/xpex_m01_lab_write_probe.py
 COPY ./docker/xpex_m01_lab_start.sh /app/xpex_m01_lab_start.sh
 RUN chmod +x /app/api/docker-entrypoint.sh /app/render-nginx-config.sh /app/start.sh
 

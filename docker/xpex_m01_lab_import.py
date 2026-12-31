@@ -139,6 +139,18 @@ def import_uploaded() -> str:
     return result
 
 
+def stage_failure(stderr: str) -> str:
+    # Return only a narrow allowlist of exception classifications. Raw stderr
+    # may include connection details and must never leave the isolated process.
+    for code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidArgument", "InvalidRequest", "NotImplemented", "PreconditionFailed", "NoSuchBucket", "BadDigest", "ExpiredToken", "InvalidToken", "RequestTimeout"):
+        if re.search(r"\(" + re.escape(code) + r"\) when calling ", stderr):
+            return "STAGE_S3_" + code
+    for name in ("ParamValidationError", "EndpointConnectionError", "ConnectTimeoutError", "ReadTimeoutError", "NoCredentialsError", "InvalidRequestError", "IntegrityError", "OperationalError", "DBAPIError", "ValueError", "TypeError", "ImportError", "ModuleNotFoundError", "PermissionError", "OSError"):
+        if re.search(r"(?:^|\n)[^\n:]*" + re.escape(name) + r":", stderr):
+            return "STAGE_ERROR_" + name
+    return "STAGE_EXECUTION_BLOCKED"
+
+
 def import_package(stream, length: int) -> str:
     if length != ZIP_SIZE:
         return "PACKAGE_SIZE_MISMATCH"
@@ -170,7 +182,7 @@ def import_package(stream, length: int) -> str:
                 capture_output=True, text=True, timeout=180, check=False,
             )
             if run.returncode or "STAGED_PRIVATE publication=false" not in run.stdout:
-                return "STAGE_EXECUTION_BLOCKED"
+                return stage_failure(run.stderr)
             return "STAGED_PRIVATE"
     except (ValueError, OSError, subprocess.TimeoutExpired):
         return "STAGE_VALIDATION_BLOCKED"

@@ -85,6 +85,13 @@ server {
         proxy_set_header Cookie $http_cookie;
         proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
     }
+    location = /__xpex_lab_write_probe {
+        client_max_body_size 1k;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_read_timeout 75s;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
+    }
     location / { return 403; }
 }
 NGINX
