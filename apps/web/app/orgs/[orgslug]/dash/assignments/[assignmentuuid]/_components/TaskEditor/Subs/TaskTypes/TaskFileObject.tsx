@@ -21,12 +21,13 @@ type FileSchema = {
 };
 
 type TaskFileObjectProps = {
+    attemptNumber?: number;
     view: 'teacher' | 'student' | 'grading' | 'custom-grading';
     assignmentTaskUUID?: string;
     user_id?: string;
 };
 
-export default function TaskFileObject({ view, user_id, assignmentTaskUUID }: TaskFileObjectProps) {
+export default function TaskFileObject({ view, user_id, assignmentTaskUUID, attemptNumber = 1 }: TaskFileObjectProps) {
     const { t } = useTranslation()
     const session = useLHSession() as any;
     const org = useOrg() as any;
@@ -119,8 +120,8 @@ export default function TaskFileObject({ view, user_id, assignmentTaskUUID }: Ta
             task_submission_grade_feedback: '',
         };
         if (assignmentTaskUUID) {
-            const res = await handleAssignmentTaskSubmission(values, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
-            if (res) {
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            if (res.success) {
                 assignmentTaskStateHook({
                     type: 'reload',
                 });
@@ -205,6 +206,7 @@ export default function TaskFileObject({ view, user_id, assignmentTaskUUID }: Ta
 
     async function gradeCustomFC(grade: number, feedback?: string) {
         await applyManualGrade({
+            attemptNumber,
             grade,
             feedback,
             maxPoints: assignmentTaskOutsideProvider?.max_grade_value || 100,

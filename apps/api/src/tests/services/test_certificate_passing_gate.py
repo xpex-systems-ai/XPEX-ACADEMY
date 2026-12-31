@@ -321,15 +321,18 @@ async def test_manual_grading_and_status_updates_reconcile_only_learner_certific
         assert len(await learner_certificates()) == 1
         await assert_other_preserved()
 
-        await update_assignment_submission(
-            mock_request, regular_user.id, assignment.assignment_uuid,
-            AssignmentUserSubmissionCreate(
-                assignment_id=assignment.id, grade=0,
-                submission_status=AssignmentUserSubmissionStatus.PENDING,
-            ),
-            admin_user, db,
-        )
-        assert await learner_certificates() == []
+        # A finalized attempt cannot be silently reopened by a generic update.
+        with pytest.raises(HTTPException) as exc:
+            await update_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                AssignmentUserSubmissionCreate(
+                    assignment_id=assignment.id, grade=0,
+                    submission_status=AssignmentUserSubmissionStatus.PENDING,
+                ),
+                admin_user, db,
+            )
+        assert exc.value.status_code == 409
+        assert len(await learner_certificates()) == 1
         await assert_other_preserved()
 
         await update_assignment_submission(
@@ -343,8 +346,8 @@ async def test_manual_grading_and_status_updates_reconcile_only_learner_certific
         assert len(await learner_certificates()) == 1
         await assert_other_preserved()
 
-        # Preserve the legacy instructor reassignment contract without carrying
-        # an assessment's passing grade onto a different assessment.
+        # Preserve invalid/duplicate target rejection and prohibit moving
+        # a graded attempt (its assessment evidence must stay intact).
         with pytest.raises(HTTPException) as exc:
             await update_assignment_submission(
                 mock_request, regular_user.id, assignment.assignment_uuid,
@@ -390,18 +393,17 @@ async def test_manual_grading_and_status_updates_reconcile_only_learner_certific
         assert len(await learner_certificates()) == 1
         await db.delete(duplicate_target)
         await db.commit()
-        moved = await update_assignment_submission(
-            mock_request, regular_user.id, assignment.assignment_uuid,
-            AssignmentUserSubmissionCreate(
-                assignment_id=target.id, grade=100,
-                submission_status=AssignmentUserSubmissionStatus.GRADED,
-            ),
-            admin_user, db,
-        )
-        assert moved.assignment_id == target.id
-        assert moved.submission_status == AssignmentUserSubmissionStatus.PENDING
-        assert moved.grade == 0
-        assert await learner_certificates() == []
+        with pytest.raises(HTTPException) as exc:
+            await update_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid,
+                AssignmentUserSubmissionCreate(
+                    assignment_id=target.id, grade=100,
+                    submission_status=AssignmentUserSubmissionStatus.GRADED,
+                ),
+                admin_user, db,
+            )
+        assert exc.value.status_code == 409
+        assert len(await learner_certificates()) == 1
         await assert_other_preserved()
 
 

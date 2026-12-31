@@ -36,6 +36,7 @@ type QuizSubmitSchema = {
 };
 
 type TaskQuizObjectProps = {
+    attemptNumber?: number;
     view: 'teacher' | 'student' | 'grading';
     user_id?: string; // Only for read-only view
     assignmentTaskUUID?: string;
@@ -47,7 +48,7 @@ type Submission = {
     answer: boolean;
 };
 
-function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectProps) {
+function TaskQuizObject({ view, assignmentTaskUUID, user_id, attemptNumber = 1 }: TaskQuizObjectProps) {
     const { t } = useTranslation()
     const session = useLHSession() as any;
     const access_token = session?.data?.tokens?.access_token;
@@ -65,6 +66,9 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
     const submissionIsGraded = Array.isArray(assignmentSubmission)
         && assignmentSubmission.length > 0
         && assignmentSubmission[0].submission_status === 'GRADED';
+    const submissionIsLocked = Array.isArray(assignmentSubmission)
+        && assignmentSubmission.length > 0
+        && !['PENDING', 'NOT_SUBMITTED'].includes(assignmentSubmission[0].submission_status);
     const showCorrectAnswers = view === 'student'
         && submissionIsGraded
         && !!assignment?.assignment_object?.show_correct_answers;
@@ -260,8 +264,8 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
         };
 
         if (assignmentTaskUUID) {
-            const res = await handleAssignmentTaskSubmission(values, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
-            if (res) {
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            if (res.success) {
                 assignmentTaskStateHook({
                     type: 'reload',
                 });
@@ -305,6 +309,7 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
 
     async function gradeCustomFC(grade: number, feedback?: string) {
         await applyManualGrade({
+            attemptNumber,
             grade,
             feedback,
             maxPoints: assignmentTaskOutsideProvider?.max_grade_value || 100,
@@ -346,8 +351,8 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
                 manually_graded: false,
             };
 
-            const res = await handleAssignmentTaskSubmission(values, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
-            if (res) {
+            const res = await handleAssignmentTaskSubmission({ ...values, expected_attempt_number: attemptNumber }, assignmentTaskUUID, assignment.assignment_object.assignment_uuid, access_token);
+            if (res.success) {
                 getAssignmentTaskSubmissionFromIdentifiedUserUI();
                 toast.success(`Task graded successfully with ${finalGrade} points`);
             } else {
@@ -414,8 +419,8 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
                                 {question.options.map((option, oIndex) => (
                                     <div className="flex" key={oIndex}>
                                         <div
-                                            onClick={() => view === 'student' && !submissionIsGraded && chooseOption(qIndex, oIndex)}
-                                            className={"answer outline outline-3 outline-white pr-2 shadow-sm w-full flex items-center space-x-2 h-[30px] hover:bg-opacity-100 hover:shadow-md rounded-lg bg-white text-sm duration-150 ease-linear nice-shadow " + (view == 'student' && !submissionIsGraded ? 'cursor-pointer active:scale-110' : '')}
+                                            onClick={() => view === 'student' && !submissionIsLocked && chooseOption(qIndex, oIndex)}
+                                            className={"answer outline outline-3 outline-white pr-2 shadow-sm w-full flex items-center space-x-2 h-[30px] hover:bg-opacity-100 hover:shadow-md rounded-lg bg-white text-sm duration-150 ease-linear nice-shadow " + (view == 'student' && !submissionIsLocked ? 'cursor-pointer active:scale-110' : '')}
                                         >
                                             <div className="font-bold text-base flex items-center h-full w-[40px] rounded-l-md text-slate-800 bg-slate-100/80">
                                                 <p className="mx-auto font-bold text-sm">{String.fromCharCode(65 + oIndex)}</p>
@@ -496,8 +501,8 @@ function TaskQuizObject({ view, assignmentTaskUUID, user_id }: TaskQuizObjectPro
                                                         )
                                                             ? "bg-green-200/60 text-green-500 hover:bg-green-300"
                                                             : "bg-slate-200/60 text-slate-500 hover:bg-slate-300"
-                                                    } text-sm transition-all ease-linear ${submissionIsGraded ? '' : 'cursor-pointer'}`}
-                                                    onClick={() => !submissionIsGraded && chooseOption(qIndex, oIndex)}
+                                                    } text-sm transition-all ease-linear ${submissionIsLocked ? '' : 'cursor-pointer'}`}
+                                                    onClick={() => !submissionIsLocked && chooseOption(qIndex, oIndex)}
                                                 >
                                                     {userSubmissions.submissions.find(
                                                         (submission) =>

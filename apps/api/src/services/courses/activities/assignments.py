@@ -1454,6 +1454,61 @@ _ASSIGNMENT_TASK_SUBMISSION_MUTABLE_FIELDS = {
 }
 
 
+def _assert_expected_attempt(
+    submission: AssignmentUserSubmission | None,
+    expected_attempt_number: int | None,
+) -> int:
+    """Compare a client-observed attempt; never let the client set the counter.
+
+    Requests from legacy clients without a version only apply to attempt one.
+    After a retry, omitting or supplying an old version fails closed.
+    """
+    current = int(submission.attempt_number or 1) if submission else 1
+    if expected_attempt_number != current and (
+        expected_attempt_number is not None or current > 1
+    ):
+        raise HTTPException(status_code=409, detail="Submission attempt changed")
+    return current
+
+
+async def _locked_task_attempt(
+    assignment: Assignment,
+    course: Course,
+    learner_id: int,
+    db_session: AsyncSession,
+    *,
+    expected_attempt_number: int | None,
+    instructor: bool,
+) -> AssignmentUserSubmission | None:
+    """Protect a task write under the same lock used by grading and retry."""
+    await lock_course_learner(learner_id, int(course.id), db_session)
+    submissions = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.assignment_id == assignment.id,
+            AssignmentUserSubmission.user_id == learner_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().all()
+    if len(submissions) > 1:
+        raise HTTPException(status_code=409, detail="Ambiguous assignment submission")
+    submission = submissions[0] if submissions else None
+    _assert_expected_attempt(submission, expected_attempt_number)
+    if not instructor and submission and submission.submission_status not in (
+        AssignmentUserSubmissionStatus.PENDING,
+        AssignmentUserSubmissionStatus.NOT_SUBMITTED,
+    ):
+        raise HTTPException(status_code=409, detail="This attempt is no longer editable")
+    # A teacher can alter the grade evidence, but an already finalized
+    # aggregate must not survive that change. Keep the learner locked out
+    # (SUBMITTED) until the teacher explicitly finalizes the same attempt.
+    if instructor and submission and submission.submission_status == AssignmentUserSubmissionStatus.GRADED:
+        submission.submission_status = AssignmentUserSubmissionStatus.SUBMITTED
+        submission.grade = 0
+        submission.update_date = str(_local_now_naive())
+        db_session.add(submission)
+        await revoke_all_course_certificates(learner_id, int(course.id), db_session)
+    return submission
+
+
 async def handle_assignment_task_submission(
     request: Request,
     assignment_task_uuid: str,
@@ -1576,6 +1631,34 @@ async def handle_assignment_task_submission(
             AssignmentTaskSubmission.user_id == submitter.id,
         )
         assignment_task_submission = (await db_session.execute(statement)).scalars().first()
+
+    # A UUID supplied by an instructor may identify a different learner.
+    # Check ownership before taking the lock, and reread the task row after it.
+    if assignment_task_submission and not is_instructor and assignment_task_submission.user_id != submitter.id:
+        raise HTTPException(status_code=403, detail="You can only update your own submissions")
+    learner_id = int(assignment_task_submission.user_id if assignment_task_submission else submitter.id)
+    await _locked_task_attempt(
+        assignment, course, learner_id, db_session,
+        expected_attempt_number=assignment_task_submission_object.expected_attempt_number,
+        instructor=bool(is_instructor),
+    )
+    if assignment_task_submission_uuid:
+        assignment_task_submission = (await db_session.execute(
+            select(AssignmentTaskSubmission).where(
+                AssignmentTaskSubmission.assignment_task_submission_uuid == assignment_task_submission_uuid,
+                AssignmentTaskSubmission.assignment_task_id == assignment_task.id,
+                AssignmentTaskSubmission.user_id == learner_id,
+            ).execution_options(populate_existing=True)
+        )).scalars().first()
+        if assignment_task_submission is None:
+            raise HTTPException(status_code=409, detail="Task submission changed")
+    else:
+        assignment_task_submission = (await db_session.execute(
+            select(AssignmentTaskSubmission).where(
+                AssignmentTaskSubmission.assignment_task_id == assignment_task.id,
+                AssignmentTaskSubmission.user_id == learner_id,
+            ).execution_options(populate_existing=True)
+        )).scalars().first()
 
     # If submission exists, update it
     if assignment_task_submission:
@@ -1860,6 +1943,7 @@ async def update_assignment_task_submission(
     assignment_task_submission_object: AssignmentTaskSubmissionCreate,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
+    expected_attempt_number: int | None = None,
 ):
     _block_api_tokens(current_user)
     # Check if assignment task submission exists
@@ -1925,9 +2009,25 @@ async def update_assignment_task_submission(
         assignment_task_submission_object.assignment_task_id = None
         assignment_task_submission_object.assignment_type = None
 
-    # Update only the fields that were passed in
+    learner_id = int(assignment_task_submission.user_id)
+    await _locked_task_attempt(
+        assignment, course, learner_id, db_session,
+        expected_attempt_number=expected_attempt_number,
+        instructor=bool(is_instructor),
+    )
+    assignment_task_submission = (await db_session.execute(
+        select(AssignmentTaskSubmission).where(
+            AssignmentTaskSubmission.assignment_task_submission_uuid == assignment_task_submission_uuid,
+            AssignmentTaskSubmission.assignment_task_id == assignment_task.id,
+            AssignmentTaskSubmission.user_id == learner_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    if assignment_task_submission is None:
+        raise HTTPException(status_code=409, detail="Task submission changed")
+    if not is_instructor:
+        assignment_task_submission_object.manually_graded = False
     for var, value in vars(assignment_task_submission_object).items():
-        if value is not None:
+        if value is not None and var in _ASSIGNMENT_TASK_SUBMISSION_MUTABLE_FIELDS:
             setattr(assignment_task_submission, var, value)
     assignment_task_submission.update_date = str(_local_now_naive())
 
@@ -1945,6 +2045,7 @@ async def delete_assignment_task_submission(
     assignment_task_submission_uuid: str,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
+    expected_attempt_number: int | None = None,
 ):
     _block_api_tokens(current_user)
     # Check if assignment task submission exists
@@ -1995,6 +2096,21 @@ async def delete_assignment_task_submission(
     # RBAC check
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.DELETE)
 
+    learner_id = int(assignment_task_submission.user_id)
+    await _locked_task_attempt(
+        assignment, course, learner_id, db_session,
+        expected_attempt_number=expected_attempt_number, instructor=True,
+    )
+    assignment_task_submission = (await db_session.execute(
+        select(AssignmentTaskSubmission).where(
+            AssignmentTaskSubmission.assignment_task_submission_uuid == assignment_task_submission_uuid,
+            AssignmentTaskSubmission.assignment_task_id == assignment_task.id,
+            AssignmentTaskSubmission.user_id == learner_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    if assignment_task_submission is None:
+        raise HTTPException(status_code=409, detail="Task submission changed")
+
     # Delete Assignment Task Submission
     await db_session.delete(assignment_task_submission)
     await db_session.commit()
@@ -2011,6 +2127,7 @@ async def create_assignment_submission(
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
     on_behalf_of_user_id: int | None = None,
+    expected_attempt_number: int | None = None,
 ):
     # Check if assignment exists
     statement = select(Assignment).where(Assignment.assignment_uuid == assignment_uuid)
@@ -2073,6 +2190,7 @@ async def create_assignment_submission(
     )
 
     assignment_user_submission = (await db_session.execute(statement)).scalars().first()
+    _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
 
     if assignment_user_submission:
         reusable_states = (
@@ -2253,13 +2371,23 @@ async def create_assignment_submission(
                 db_session=db_session,
                 overall_feedback=None,
                 auto_graded=True,
+                expected_attempt_number=submitted_attempt_number,
             )
             # Ensure trailstep reflects completion (create_assignment_submission
             # above already created it with complete=True, but if one already
             # existed from a previous state we make sure it's marked done).
-            trailstep.complete = True
-            trailstep.update_date = str(_local_now_naive())
-            db_session.add(trailstep)
+            await lock_course_learner(int(submitter.id), int(course.id), db_session)
+            current = (await db_session.execute(
+                select(AssignmentUserSubmission).where(
+                    AssignmentUserSubmission.id == assignment_user_submission.id,
+                    AssignmentUserSubmission.user_id == submitter.id,
+                    AssignmentUserSubmission.assignment_id == assignment.id,
+                ).execution_options(populate_existing=True)
+            )).scalars().first()
+            if current and int(current.attempt_number or 1) == submitted_attempt_number and current.submission_status == AssignmentUserSubmissionStatus.GRADED:
+                trailstep.complete = True
+                trailstep.update_date = str(_local_now_naive())
+                db_session.add(trailstep)
             await db_session.commit()
 
     # Check if all activities in the course are completed and create certificate if so
@@ -2469,8 +2597,15 @@ async def update_assignment_submission(
     if not assignment_user_submission:
         raise HTTPException(status_code=404, detail="Assignment User Submission not found")
 
+    _assert_expected_attempt(assignment_user_submission, assignment_user_submission_object.expected_attempt_number)
     reassigned = False
     if is_instructor:
+        if (
+            assignment_user_submission.submission_status == AssignmentUserSubmissionStatus.GRADED
+            and assignment_user_submission_object.submission_status not in (None, AssignmentUserSubmissionStatus.GRADED)
+        ):
+            raise HTTPException(status_code=409, detail="Use the retry flow to reopen a graded attempt")
+
         if assignment_user_submission_object.user_id not in (None, user_id):
             raise HTTPException(status_code=400, detail="Submission learner cannot be changed")
         # Preserve the existing instructor reassignment contract, but only within
@@ -2495,6 +2630,8 @@ async def update_assignment_submission(
             )).scalars().first()
             if existing is not None:
                 raise HTTPException(status_code=409, detail="Learner already has a submission for the target assignment")
+            if assignment_user_submission.submission_status == AssignmentUserSubmissionStatus.GRADED:
+                raise HTTPException(status_code=409, detail="Graded submissions cannot be reassigned")
             reassigned = True
     else:
         # Regular users need READ access and can only update their own submissions
@@ -2515,7 +2652,7 @@ async def update_assignment_submission(
 
     # Update only the fields that were passed in
     for var, value in vars(assignment_user_submission_object).items():
-        if value is not None:
+        if var != "expected_attempt_number" and value is not None:
             setattr(assignment_user_submission, var, value)
     if reassigned:
         assignment_user_submission.grade = 0
@@ -2543,6 +2680,7 @@ async def delete_assignment_submission(
     assignment_uuid: str,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
+    expected_attempt_number: int | None = None,
 ):
     _block_api_tokens(current_user)
     # Check if assignment exists
@@ -2591,6 +2729,8 @@ async def delete_assignment_submission(
     if not assignment_user_submission:
         raise HTTPException(status_code=404, detail="Assignment User Submission not found")
 
+    _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
+
     # Rejecting a submission means the student is no longer "done" with this
     # activity — reset the TrailStep so the activity is no longer complete,
     # clear the teacher-verification flag, and drop any stored grade string.
@@ -2628,6 +2768,7 @@ async def retry_assignment_submission(
     assignment_uuid: str,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
+    expected_attempt_number: int | None = None,
 ):
     """
     Reset the current user's submission for ``assignment_uuid`` so they can
@@ -2693,6 +2834,8 @@ async def retry_assignment_submission(
             status_code=404,
             detail="Assignment User Submission not found",
         )
+
+    _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
 
     # Only graded submissions are eligible to be retried. Retrying a row
     # that is still SUBMITTED would silently throw away the student's
@@ -2786,6 +2929,7 @@ async def _apply_grade_and_finalize(
     db_session: AsyncSession,
     overall_feedback: str | None = None,
     auto_graded: bool = False,
+    expected_attempt_number: int | None = None,
 ) -> dict:
     """
     Core grading logic shared by manual and auto-grade flows. Computes the
@@ -2799,7 +2943,7 @@ async def _apply_grade_and_finalize(
     path (READ permission, self-grading under teacher-configured auto_grading)
     can share one implementation.
     """
-    expected_attempt = int(assignment_user_submission.attempt_number or 1)
+    expected_attempt = _assert_expected_attempt(assignment_user_submission, expected_attempt_number)
     await lock_course_learner(user_id, int(course.id), db_session)
     latest = (await db_session.execute(
         select(AssignmentUserSubmission).where(
@@ -2812,6 +2956,12 @@ async def _apply_grade_and_finalize(
         raise HTTPException(status_code=409, detail="Submission attempt changed")
     if auto_graded and latest.submission_status != AssignmentUserSubmissionStatus.SUBMITTED:
         raise HTTPException(status_code=409, detail="Submission is no longer awaiting auto-grade")
+    if not auto_graded and latest.submission_status not in (
+        AssignmentUserSubmissionStatus.SUBMITTED,
+        AssignmentUserSubmissionStatus.GRADED,
+        AssignmentUserSubmissionStatus.LATE,
+    ):
+        raise HTTPException(status_code=409, detail="Submission attempt is not ready for grading")
     assignment_user_submission = latest
 
     # Compute max_grade from the current task configuration
@@ -2879,6 +3029,7 @@ async def _apply_grade_and_finalize(
         passing_score=assignment.passing_score,
     )
 
+    computed["attempt_number"] = expected_attempt
     computed["tasks"] = _build_tasks_breakdown(
         assignment_tasks,
         task_submissions_by_task_id,
@@ -2925,6 +3076,7 @@ async def grade_assignment_submission(
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
     overall_feedback: str | None = None,
+    expected_attempt_number: int | None = None,
 ):
     # SECURITY: This function should only be accessible by course owners or instructors
     # Check if assignment exists
@@ -2972,6 +3124,7 @@ async def grade_assignment_submission(
         db_session=db_session,
         overall_feedback=overall_feedback,
         auto_graded=False,
+        expected_attempt_number=expected_attempt_number,
     )
 
     if computed["passed"] and course.id is not None:
@@ -3065,6 +3218,7 @@ async def get_grade_assignment_submission(
         overall_feedback=assignment_user_submission.overall_feedback,
         passing_score=assignment.passing_score,
     )
+    grade_obj["attempt_number"] = int(assignment_user_submission.attempt_number or 1)
     grade_obj["tasks"] = _build_tasks_breakdown(
         assignment_tasks,
         task_submissions_by_task_id,
@@ -3079,6 +3233,7 @@ async def mark_activity_as_done_for_user(
     assignment_uuid: str,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
+    expected_attempt_number: int | None = None,
 ):
     _block_api_tokens(current_user)
     # SECURITY: This function should only be accessible by course owners or instructors
@@ -3123,6 +3278,17 @@ async def mark_activity_as_done_for_user(
             status_code=404,
             detail="User not found",
         )
+
+    await lock_course_learner(user_id, int(course.id), db_session)
+    current = (await db_session.execute(
+        select(AssignmentUserSubmission).where(
+            AssignmentUserSubmission.assignment_id == assignment.id,
+            AssignmentUserSubmission.user_id == user_id,
+        ).execution_options(populate_existing=True)
+    )).scalars().first()
+    _assert_expected_attempt(current, expected_attempt_number)
+    if current and current.submission_status != AssignmentUserSubmissionStatus.GRADED:
+        raise HTTPException(status_code=409, detail="Only a graded attempt can be finalized")
 
     # Check if user is enrolled in the course
     trailsteps = select(TrailStep).where(

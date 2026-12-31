@@ -113,6 +113,7 @@ type CodeTestResult = {
 }
 
 type TaskCodeObjectProps = {
+    attemptNumber?: number;
   view: 'teacher' | 'student' | 'grading'
   assignmentTaskUUID?: string
   user_id?: string
@@ -166,7 +167,7 @@ function normalizeCodeContents(raw: any): CodeTaskContents {
   }
 }
 
-function TaskCodeObject({ view, assignmentTaskUUID, user_id }: TaskCodeObjectProps) {
+function TaskCodeObject({ view, assignmentTaskUUID, user_id, attemptNumber = 1 }: TaskCodeObjectProps) {
   const { t } = useTranslation()
   const session = useLHSession() as any
   const access_token = session?.data?.tokens?.access_token
@@ -398,7 +399,7 @@ function TaskCodeObject({ view, assignmentTaskUUID, user_id }: TaskCodeObjectPro
       task_submission_grade_feedback: '',
     }
     const res = await handleAssignmentTaskSubmission(
-      values,
+      { ...values, expected_attempt_number: attemptNumber },
       assignmentTaskUUID,
       assignment.assignment_object.assignment_uuid,
       access_token
@@ -478,6 +479,7 @@ function TaskCodeObject({ view, assignmentTaskUUID, user_id }: TaskCodeObjectPro
   async function gradeCustomFC(grade: number, feedback?: string) {
     if (!userSubmissions) return
     await applyManualGrade({
+            attemptNumber,
       grade,
       feedback,
       maxPoints: assignmentTaskOutsideProvider?.max_grade_value || 100,
@@ -557,7 +559,7 @@ function TaskCodeObject({ view, assignmentTaskUUID, user_id }: TaskCodeObjectPro
       }
 
       const res = await handleAssignmentTaskSubmission(
-        values,
+        { ...values, expected_attempt_number: attemptNumber },
         assignmentTaskUUID,
         assignment.assignment_object.assignment_uuid,
         access_token

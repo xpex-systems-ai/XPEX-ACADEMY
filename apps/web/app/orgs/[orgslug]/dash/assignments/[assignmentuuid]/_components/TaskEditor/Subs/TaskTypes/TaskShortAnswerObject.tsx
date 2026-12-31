@@ -32,6 +32,7 @@ type ShortAnswerContents = {
 }
 
 type TaskShortAnswerObjectProps = {
+    attemptNumber?: number;
   view: 'teacher' | 'student' | 'grading'
   assignmentTaskUUID?: string
   user_id?: string
@@ -65,6 +66,7 @@ function TaskShortAnswerObject({
   view,
   assignmentTaskUUID,
   user_id,
+  attemptNumber = 1,
 }: TaskShortAnswerObjectProps) {
   const { t } = useTranslation()
   const session = useLHSession() as any
@@ -80,7 +82,10 @@ function TaskShortAnswerObject({
   const submissionIsGraded = Array.isArray(assignmentSubmission)
     && assignmentSubmission.length > 0
     && assignmentSubmission[0].submission_status === 'GRADED'
-  const showCorrectAnswers = view === 'student'
+  const submissionIsLocked = Array.isArray(assignmentSubmission)
+        && assignmentSubmission.length > 0
+        && !['PENDING', 'NOT_SUBMITTED'].includes(assignmentSubmission[0].submission_status);
+    const showCorrectAnswers = view === 'student'
     && submissionIsGraded
     && !!assignment?.assignment_object?.show_correct_answers
 
@@ -214,7 +219,7 @@ function TaskShortAnswerObject({
       task_submission_grade_feedback: '',
     }
     const res = await handleAssignmentTaskSubmission(
-      values,
+      { ...values, expected_attempt_number: attemptNumber },
       assignmentTaskUUID,
       assignment.assignment_object.assignment_uuid,
       access_token
@@ -261,6 +266,7 @@ function TaskShortAnswerObject({
   async function gradeCustomFC(grade: number, feedback?: string) {
     if (!userSubmissions) return
     await applyManualGrade({
+            attemptNumber,
       grade,
       feedback,
       maxPoints:
@@ -409,8 +415,8 @@ function TaskShortAnswerObject({
             )}
             <input
               value={studentAnswer}
-              onChange={(e) => !submissionIsGraded && setStudentAnswer(e.target.value)}
-              readOnly={submissionIsGraded}
+              onChange={(e) => !submissionIsLocked && setStudentAnswer(e.target.value)}
+              readOnly={submissionIsLocked}
               placeholder={t(
                 'dashboard.assignments.editor.task_editor.short_answer.your_answer_placeholder'
               )}

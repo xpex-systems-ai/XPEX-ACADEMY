@@ -10,14 +10,13 @@ Covers:
   ``allow_retries``, ``max_retries`` and ``attempt_number``.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlmodel import select
-
 from src.core.events.database import get_db_session
 from src.db.courses.assignments import (
     Assignment,
@@ -40,7 +39,6 @@ from src.services.courses.activities.assignments import (
     create_assignment_submission,
     retry_assignment_submission,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helper fixtures local to this module
@@ -67,8 +65,8 @@ async def assignment(db, org, course, chapter, activity):
         chapter_id=chapter.id,
         activity_id=activity.id,
         assignment_uuid="assignment_retry_test",
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(a)
     await db.commit()
@@ -94,8 +92,8 @@ async def assignment_task(db, org, course, chapter, activity, assignment):
         chapter_id=chapter.id,
         activity_id=activity.id,
         assignment_task_uuid="assignmenttask_1",
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(t)
     await db.commit()
@@ -122,8 +120,8 @@ async def _make_user_submission(
         overall_feedback=overall_feedback,
         attempt_number=attempt_number,
         assignmentusersubmission_uuid=uuid,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(sub)
     await db.commit()
@@ -143,8 +141,8 @@ async def _make_task_submission(db, task, user_id, *, grade=50, uuid="ats_retry_
         course_id=task.course_id,
         chapter_id=task.chapter_id,
         assignment_task_id=task.id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(ts)
     await db.commit()
@@ -157,8 +155,8 @@ async def _make_trail_artifacts(db, org_id, course_id, activity_id, user_id, *, 
         org_id=org_id,
         user_id=user_id,
         trail_uuid="trail_retry",
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(trail)
     await db.commit()
@@ -168,8 +166,8 @@ async def _make_trail_artifacts(db, org_id, course_id, activity_id, user_id, *, 
         course_id=course_id,
         org_id=org_id,
         user_id=user_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(trail_run)
     await db.commit()
@@ -184,8 +182,8 @@ async def _make_trail_artifacts(db, org_id, course_id, activity_id, user_id, *, 
         course_id=course_id,
         org_id=org_id,
         user_id=user_id,
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(step)
     await db.commit()
@@ -198,8 +196,8 @@ async def _make_certificate(db, course, user_id):
         certification_uuid="cert_retry",
         course_id=course.id,
         config={},
-        creation_date=str(datetime.now()),
-        update_date=str(datetime.now()),
+        creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+        update_date=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(cert)
     await db.commit()
@@ -208,8 +206,8 @@ async def _make_certificate(db, course, user_id):
         user_id=user_id,
         certification_id=cert.id,
         user_certification_uuid="certuser_retry",
-        created_at=str(datetime.now()),
-        updated_at=str(datetime.now()),
+        created_at=str(datetime.now(UTC).replace(tzinfo=None)),
+        updated_at=str(datetime.now(UTC).replace(tzinfo=None)),
     )
     db.add(cert_user)
     await db.commit()
@@ -232,7 +230,7 @@ class TestRetryAssignmentSubmissionService:
         _, _, step = await _make_trail_artifacts(
             db, org.id, course.id, activity.id, user_id, complete=True
         )
-        cert, cert_user = await _make_certificate(db, course, user_id)
+        _cert, cert_user = await _make_certificate(db, course, user_id)
 
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
@@ -281,11 +279,10 @@ class TestRetryAssignmentSubmissionService:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 403
         assert "Retries are not enabled" in exc_info.value.detail
@@ -303,14 +300,13 @@ class TestRetryAssignmentSubmissionService:
             attempt_number=3,
         )
 
-        with patch(
-            "src.services.courses.activities.assignments.check_resource_access",
-            new_callable=AsyncMock,
+        with (
+            patch('src.services.courses.activities.assignments.check_resource_access', new_callable=AsyncMock),
+            pytest.raises(HTTPException) as exc_info,
         ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=3
+            )
 
         assert exc_info.value.status_code == 403
         assert "No retry attempts remaining" in exc_info.value.detail
@@ -328,11 +324,10 @@ class TestRetryAssignmentSubmissionService:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 400
         assert "Only graded submissions" in exc_info.value.detail
@@ -343,11 +338,10 @@ class TestRetryAssignmentSubmissionService:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await retry_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 404
         assert "Assignment User Submission not found" in exc_info.value.detail
@@ -358,11 +352,10 @@ class TestRetryAssignmentSubmissionService:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, "assignment_does_not_exist", regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await retry_assignment_submission(
+                mock_request, "assignment_does_not_exist", regular_user, db
+            )
 
         assert exc_info.value.status_code == 404
         assert "Assignment not found" in exc_info.value.detail
@@ -388,8 +381,8 @@ class TestRetryAssignmentSubmissionService:
             chapter_id=chapter.id,
             activity_id=activity.id,
             assignment_uuid="assignment_orphan_course",
-            creation_date=str(datetime.now()),
-            update_date=str(datetime.now()),
+            creation_date=str(datetime.now(UTC).replace(tzinfo=None)),
+            update_date=str(datetime.now(UTC).replace(tzinfo=None)),
         )
         db.add(orphan)
         await db.commit()
@@ -397,11 +390,10 @@ class TestRetryAssignmentSubmissionService:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await retry_assignment_submission(
-                    mock_request, orphan.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await retry_assignment_submission(
+                mock_request, orphan.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 404
         assert "Course not found" in exc_info.value.detail
@@ -424,7 +416,7 @@ class TestRetryAssignmentSubmissionService:
             new_callable=AsyncMock,
         ):
             result = await retry_assignment_submission(
-                mock_request, assignment.assignment_uuid, regular_user, db
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=42
             )
 
         assert result["attempt_number"] == 43
@@ -481,7 +473,7 @@ class TestCreateAssignmentSubmissionRetryPath:
             new_callable=AsyncMock,
         ):
             result = await create_assignment_submission(
-                mock_request, assignment.assignment_uuid, regular_user, db
+                mock_request, assignment.assignment_uuid, regular_user, db, expected_attempt_number=2
             )
 
         assert result.id == original_id
@@ -515,11 +507,10 @@ class TestCreateAssignmentSubmissionRetryPath:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await create_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await create_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 400
         assert "already exists" in exc_info.value.detail
@@ -537,11 +528,10 @@ class TestCreateAssignmentSubmissionRetryPath:
         with patch(
             "src.services.courses.activities.assignments.check_resource_access",
             new_callable=AsyncMock,
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await create_assignment_submission(
-                    mock_request, assignment.assignment_uuid, regular_user, db
-                )
+        ), pytest.raises(HTTPException) as exc_info:
+            await create_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db
+            )
 
         assert exc_info.value.status_code == 400
 
@@ -686,3 +676,156 @@ class TestRetryAssignmentRouter:
         assert response.status_code == 200
         assert response.json() == expected
         mock_retry.assert_awaited_once()
+
+
+class TestAttemptVersionGate:
+    @pytest.mark.parametrize("status", [
+        AssignmentUserSubmissionStatus.SUBMITTED,
+        AssignmentUserSubmissionStatus.GRADED,
+    ])
+    async def test_late_answer_cannot_mutate_closed_attempt(
+        self, db, regular_user, mock_request, assignment, assignment_task, status,
+    ):
+        from src.db.courses.assignments import AssignmentTaskSubmissionUpdate
+        from src.services.courses.activities.assignments import (
+            handle_assignment_task_submission,
+        )
+
+        proof = await _make_user_submission(db, assignment.id, regular_user.id, status=status)
+        task = await _make_task_submission(db, assignment_task, regular_user.id, grade=90)
+        task.manually_graded = True
+        db.add(task)
+        await db.commit()
+
+        auth = AsyncMock(side_effect=lambda *args, **kwargs: args[2] == "read")
+        with (
+            patch('src.services.courses.activities.assignments.authorization_verify_based_on_roles', auth),
+            patch('src.services.courses.activities.assignments.check_resource_access', new_callable=AsyncMock),
+            pytest.raises(HTTPException) as err,
+        ):
+            await handle_assignment_task_submission(
+                mock_request, assignment_task.assignment_task_uuid,
+                AssignmentTaskSubmissionUpdate(
+                    assignment_task_submission_uuid=task.assignment_task_submission_uuid,
+                    task_submission={"answer": "late"}, expected_attempt_number=1,
+                ),
+                regular_user, db,
+            )
+        assert err.value.status_code == 409
+        await db.refresh(task)
+        await db.refresh(proof)
+        assert task.task_submission == {"answer": "x"}
+        assert task.grade == 90 and task.manually_graded
+        assert proof.submission_status == status and proof.grade == 80
+
+    @pytest.mark.parametrize("expected,allowed", [(None, False), (1, False), (2, True)])
+    async def test_retry_accepts_only_current_attempt_answer(
+        self, db, regular_user, mock_request, assignment, assignment_task, expected, allowed,
+    ):
+        from src.db.courses.assignments import AssignmentTaskSubmissionUpdate
+        from src.services.courses.activities.assignments import (
+            handle_assignment_task_submission,
+        )
+
+        await _make_user_submission(
+            db, assignment.id, regular_user.id, attempt_number=2,
+            status=AssignmentUserSubmissionStatus.PENDING, grade=0,
+        )
+        payload = AssignmentTaskSubmissionUpdate(
+            task_submission={"answer": "new"}, expected_attempt_number=expected,
+        )
+        auth = AsyncMock(side_effect=lambda *args, **kwargs: args[2] == "read")
+        with patch(
+            "src.services.courses.activities.assignments.authorization_verify_based_on_roles", auth,
+        ), patch(
+            "src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock,
+        ):
+            if allowed:
+                await handle_assignment_task_submission(
+                    mock_request, assignment_task.assignment_task_uuid, payload, regular_user, db,
+                )
+            else:
+                with pytest.raises(HTTPException) as err:
+                    await handle_assignment_task_submission(
+                        mock_request, assignment_task.assignment_task_uuid, payload, regular_user, db,
+                    )
+                assert err.value.status_code == 409
+        tasks = (await db.execute(select(AssignmentTaskSubmission))).scalars().all()
+        assert len(tasks) == int(allowed)
+
+    async def test_stale_final_submission_leaves_new_attempt_pending(
+        self, db, regular_user, mock_request, assignment,
+    ):
+        proof = await _make_user_submission(
+            db, assignment.id, regular_user.id, attempt_number=2,
+            status=AssignmentUserSubmissionStatus.PENDING, grade=0,
+        )
+        with (
+            patch('src.services.courses.activities.assignments.check_resource_access', new_callable=AsyncMock),
+            patch('src.services.courses.activities.assignments.authorization_verify_based_on_roles', new_callable=AsyncMock),
+            pytest.raises(HTTPException) as err,
+        ):
+            await create_assignment_submission(
+                mock_request, assignment.assignment_uuid, regular_user, db,
+                expected_attempt_number=1,
+            )
+        assert err.value.status_code == 409
+        await db.refresh(proof)
+        assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert proof.attempt_number == 2
+
+    @pytest.mark.parametrize("expected", [None, 1, 2])
+    async def test_manual_grade_cannot_finalize_pending_attempt(
+        self, db, regular_user, admin_user, mock_request, assignment, expected,
+    ):
+        from src.services.courses.activities.assignments import (
+            grade_assignment_submission,
+        )
+
+        proof = await _make_user_submission(
+            db, assignment.id, regular_user.id, attempt_number=2,
+            status=AssignmentUserSubmissionStatus.PENDING, grade=0,
+        )
+        with (
+            patch('src.services.courses.activities.assignments.authorize_assignment_access', new_callable=AsyncMock),
+            pytest.raises(HTTPException) as err,
+        ):
+            await grade_assignment_submission(
+                mock_request, regular_user.id, assignment.assignment_uuid, admin_user, db,
+                expected_attempt_number=expected,
+            )
+        assert err.value.status_code == 409
+        await db.refresh(proof)
+        assert proof.submission_status == AssignmentUserSubmissionStatus.PENDING
+        assert proof.grade == 0
+
+    async def test_teacher_task_edit_invalidates_final_grade_and_certificate(
+        self, db, regular_user, admin_user, mock_request, course, assignment, assignment_task,
+    ):
+        from src.db.courses.assignments import AssignmentTaskSubmissionUpdate
+        from src.services.courses.activities.assignments import (
+            handle_assignment_task_submission,
+        )
+
+        proof = await _make_user_submission(db, assignment.id, regular_user.id)
+        task = await _make_task_submission(db, assignment_task, regular_user.id, grade=90)
+        await _make_certificate(db, course, regular_user.id)
+        with patch(
+            "src.services.courses.activities.assignments.authorization_verify_based_on_roles",
+            new_callable=AsyncMock, return_value=True,
+        ), patch(
+            "src.services.courses.activities.assignments.check_resource_access", new_callable=AsyncMock,
+        ):
+            await handle_assignment_task_submission(
+                mock_request, assignment_task.assignment_task_uuid,
+                AssignmentTaskSubmissionUpdate(
+                    assignment_task_submission_uuid=task.assignment_task_submission_uuid,
+                    grade=0, manually_graded=True, expected_attempt_number=1,
+                ),
+                admin_user, db,
+            )
+        await db.refresh(proof)
+        await db.refresh(task)
+        assert proof.submission_status == AssignmentUserSubmissionStatus.SUBMITTED
+        assert proof.grade == 0 and task.grade == 0
+        assert not (await db.execute(select(CertificateUser))).scalars().all()

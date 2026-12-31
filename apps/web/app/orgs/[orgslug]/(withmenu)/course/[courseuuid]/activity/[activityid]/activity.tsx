@@ -1465,7 +1465,8 @@ function AssignmentTools(props: {
     if (props.assignment) {
       const res = await submitAssignmentForGrading(
         props.assignment?.assignment_uuid,
-        session.data?.tokens?.access_token
+        session.data?.tokens?.access_token,
+        Number(submission?.[0]?.attempt_number || 1)
       )
       if (res.success) {
         toast.success(t('assignments.assignment_submitted_success'))
@@ -1488,7 +1489,8 @@ function AssignmentTools(props: {
     try {
       const res = await retryAssignmentSubmission(
         props.assignment?.assignment_uuid,
-        session.data?.tokens?.access_token
+        session.data?.tokens?.access_token,
+        Number(submission?.[0]?.attempt_number || 1)
       );
       if (res.success) {
         toast.success(t('assignments.retry_assignment_success'));
