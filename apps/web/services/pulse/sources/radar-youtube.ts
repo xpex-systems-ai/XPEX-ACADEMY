@@ -1,10 +1,12 @@
 import 'server-only'
 import { collectRadarVideos, radarFallback, type RadarFeed, type ApiItem, type Requester } from './radar-youtube-core'
 export function makeRadarRequester(apiKey: string): Requester {
+  const deadline=Date.now()+12000
   return async (resource, params) => {
+    if (Date.now()>=deadline) throw new Error('YOUTUBE_DEADLINE')
     const u=new URL('https://www.googleapis.com/youtube/v3/'+resource)
     for (const [k,v] of Object.entries(params)) u.searchParams.set(k,v)
-    const response=await fetch(u, {headers:{'Accept':'application/json','X-Goog-Api-Key':apiKey}, signal:AbortSignal.timeout(5000),cache:'no-store'})
+    const response=await fetch(u, {headers:{'Accept':'application/json','X-Goog-Api-Key':apiKey}, signal:AbortSignal.timeout(Math.max(1,Math.min(3500,deadline-Date.now()))),cache:'no-store'})
     if (!response.ok) throw new Error('YOUTUBE_HTTP_'+response.status)
     const data: unknown=await response.json()
     if (!data || typeof data!=='object' || !('items' in data) || !Array.isArray(data.items)) throw new Error('YOUTUBE_INVALID_RESPONSE')

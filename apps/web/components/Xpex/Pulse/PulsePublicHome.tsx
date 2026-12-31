@@ -25,8 +25,8 @@ const categories: { id: PulseCategory; label: string }[] = [
 ]
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 
-type RadarProps = { videos: PulseVideoItem[]; feedState: 'curated' | 'synced' | 'unavailable'; checkedAt: string | null; liveCount: number }
-export function PulsePublicHome({ videos, feedState, checkedAt, liveCount }: RadarProps) {
+type RadarProps = { videos: PulseVideoItem[]; feedState: 'curated' | 'synced' | 'unavailable'; checkedAt: string | null; liveCount: number; candidateCount: number; channelsChecked: number; channelsExpected: number }
+export function PulsePublicHome({ videos, feedState, checkedAt, liveCount, candidateCount, channelsChecked, channelsExpected }: RadarProps) {
   const [selected, setSelected] = useState<PulseVideoItem | null>(videos[0] ?? null)
   const items: PulseItem[] = useMemo(() => [...videos, ...PUBLIC_PULSE_NEWS, ...PUBLIC_PULSE_TRENDS, ...PUBLIC_PULSE_TECH, ...PUBLIC_PULSE_RADAR], [videos])
   const [query, setQuery] = useState('')
@@ -69,7 +69,7 @@ export function PulsePublicHome({ videos, feedState, checkedAt, liveCount }: Rad
       <main className="pulse-container pulse-public-main" id="pulse-public-main">
         <div className="pulse-public-top"><span>EDIÇÃO PÚBLICA · SEM CADASTRO</span><a className="pulse-label-badge" href="/xpex/pulse">Minha área de aluno ↗</a></div>
         <PulseHero publicMode />
-        <p className="pulse-public-disclosure">{feedState === 'synced' ? 'YouTube: metadados consultados na API oficial em '+checkedAt+' · '+liveCount+' vídeos recentes de canais selecionados.' : feedState === 'unavailable' ? 'Atualização automática indisponível neste momento. Exibindo curadoria verificada.' : 'Curadoria editorial verificada · Atualização automática aguarda conexão oficial do YouTube.'} Vídeos permanecem nos canais de origem; sem métricas inventadas ou serviços de IA públicos.</p>
+        <p className="pulse-public-disclosure">{feedState === 'synced' ? 'YouTube: metadados consultados na API oficial em '+checkedAt+' · '+channelsChecked+'/'+channelsExpected+' canais consultados · '+liveCount+' vídeos recentes revisados · '+candidateCount+' candidatos aguardando curadoria.' : feedState === 'unavailable' ? 'Atualização automática indisponível neste momento. Exibindo curadoria verificada.' : 'Curadoria editorial verificada · Atualização automática aguarda conexão oficial do YouTube.'} Vídeos permanecem nos canais de origem; sem métricas inventadas ou serviços de IA públicos.</p>
 
         <nav className="pulse-toolbar" id="pulse-toolbar" aria-label="Filtros e Busca do XPeX Radar">
           <div className="pulse-search-box">

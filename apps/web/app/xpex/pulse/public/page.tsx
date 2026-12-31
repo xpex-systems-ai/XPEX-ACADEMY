@@ -10,5 +10,5 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 export default async function PublicPulsePage() {
   const feed = await getRadarFeed()
-  return <PulsePublicHome videos={feed.videos} feedState={feed.state} checkedAt={feed.checkedAt} liveCount={feed.liveCount} />
+  return <PulsePublicHome videos={feed.videos} feedState={feed.state} checkedAt={feed.checkedAt} liveCount={feed.liveCount} candidateCount={feed.candidateCount} channelsChecked={feed.channelsChecked} channelsExpected={feed.channelsExpected} />
 }
