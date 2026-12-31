@@ -10,6 +10,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
 from src.db.courses.activities import ActivitySubTypeEnum, ActivityTypeEnum
 from src.db.courses.assignments import (
     Assignment,
@@ -23,15 +24,24 @@ from src.db.courses.assignments import (
 from src.db.courses.certifications import CertificateUser, Certifications
 from src.db.courses.chapter_activities import ChapterActivity
 from src.db.courses.course_chapters import CourseChapter
+from src.db.resource_authors import ResourceAuthor
 from src.db.roles import Role
 from src.db.trail_steps import TrailStep
 from src.db.user_organizations import UserOrganization
+from src.db.usergroup_resources import UserGroupResource
+from src.db.usergroup_user import UserGroupUser
 from src.services.courses import certifications
 from src.services.courses.activities import assignments
 from src.tests.services.test_certifications_service import (
     _create_certificate_user,
     _create_certification,
     _create_trail_complete_graph,
+)
+
+# Re-run the same serial fictional student journey against the disposable
+# PostgreSQL fixture (the ordinary API suite runs it against SQLite).
+from src.tests.services.test_course001_student_journey import (
+    test_course001_learner_enroll_progress_fail_pass_retry_reject as run_course001_journey,
 )
 
 DSN = os.environ.get("XPEX_TEST_POSTGRES_DSN")
@@ -58,6 +68,7 @@ async def engine():
         CertificateUser, Certifications, Assignment, AssignmentTask,
         AssignmentTaskSubmission, AssignmentUserSubmission, TrailStep,
         ChapterActivity, CourseChapter, Role, UserOrganization,
+        ResourceAuthor, UserGroupResource, UserGroupUser,
     )
     tables = {model.__table__ for model in models}
     while True:
@@ -322,3 +333,12 @@ async def test_late_submission_webhook_cannot_complete_new_attempt(
         assert submission.submission_status == AssignmentUserSubmissionStatus.PENDING
         assert submission.grade == 0 and not step.complete
         assert not (await verify.execute(select(CertificateUser))).scalars().all()
+
+
+@pytest.mark.asyncio
+async def test_course001_journey_on_postgresql(
+    db, org, course, chapter, activity, regular_user, admin_user, anonymous_user, mock_request,
+):
+    await run_course001_journey(
+        db, org, course, chapter, activity, regular_user, admin_user, anonymous_user, mock_request,
+    )
