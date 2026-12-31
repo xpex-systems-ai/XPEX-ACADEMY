@@ -157,6 +157,17 @@ gate="""
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
     }
+    # The login page intentionally requests public org metadata with no LH
+    # session. Verify the outer gate cookie first, then remove cookies only
+    # from the indicated public metadata request sent to LearnHouse.
+    location = /api/v1/orgs/slug/default {
+        auth_request /__xpex_lab_verify;
+        proxy_pass http://127.0.0.1:9000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Cookie $xpex_lab_org_cookie;
+        proxy_set_header X-XPeX-Lab-Public-Org "";
+    }
     # Import operations exist only in stage-only mode. Do not send them to Next.
     location = /__xpex_lab_upload { return 403; }
     location = /__xpex_lab_import { return 403; }
@@ -173,7 +184,10 @@ configured = configured.replace("proxy_set_header Host $host;", """proxy_set_hea
         proxy_set_header X-Forwarded-Port 443;
         proxy_set_header Forwarded "";""")
 configured = configured.replace("proxy_set_header X-Forwarded-Proto $scheme;", "proxy_set_header X-Forwarded-Proto https;")
-p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+configured)
+# This map affects only the exact org metadata location, not the gate
+# verification subrequest, media, sessions or any other API path.
+p.write_text("limit_req_zone $binary_remote_addr zone=xpex_lab_gate:1m rate=1r/s;\n"+
+             'map "$request_method:$http_x_xpex_lab_public_org" $xpex_lab_org_cookie { default $http_cookie; "GET:1" ""; }\n'+configured)
 PY
 # Fix Next.js private SSR routing only in this container: the public gateway
 # remains cookie-protected; server-to-API calls use the existing loopback API.
@@ -242,6 +256,44 @@ globalThis.fetch = function labLocalApiFetch(input, init) {
   return originalFetch(mapped, { ...init, redirect: "manual" });
 };
 NODE
+cat > /app/xpex_m01_lab_client_gate.js <<'BROWSER'
+(() => {
+  "use strict";
+  const origin = "https://xpex-academy-m01-lab.onrender.com";
+  if (window.location.origin !== origin) return;
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function labPublicOrganizationFetch(input, init) {
+    const requestInput = input instanceof Request;
+    let url;
+    try { url = new URL(requestInput ? input.url : input, origin); }
+    catch { return nativeFetch(input, init); }
+    const method = (init?.method || (requestInput ? input.method : "GET")).toUpperCase();
+    const credentials = init?.credentials || (requestInput ? input.credentials : "same-origin");
+    if (url.origin !== origin || url.username || url.password || url.hash || url.search ||
+        url.pathname !== "/api/v1/orgs/slug/default" || method !== "GET" || credentials !== "omit") {
+      return nativeFetch(input, init);
+    }
+    const headers = new Headers(init?.headers ?? (requestInput ? input.headers : undefined));
+    if (headers.has("Authorization")) return nativeFetch(input, init);
+    // Include the outer private gate cookie for this same-origin GET only.
+    // Nginx strips cookies before LearnHouse's intentionally public lookup.
+    headers.set("X-XPeX-Lab-Public-Org", "1");
+    return nativeFetch(input, { ...init, credentials: "same-origin", headers });
+  };
+})();
+BROWSER
+node --check /app/xpex_m01_lab_client_gate.js
+python - <<'PY'
+from pathlib import Path
+p=Path("/app/web/server-wrapper.js")
+s=p.read_text()
+anchor = '`window.__RUNTIME_CONFIG__ = ${JSON.stringify(runtimeConfig)};`,'
+replacement = '`window.__RUNTIME_CONFIG__ = ${JSON.stringify(runtimeConfig)};\\n` + fs.readFileSync("/app/xpex_m01_lab_client_gate.js", "utf8"),'
+if s.count(anchor) != 1:
+    raise SystemExit("XPEX_M01_LAB blocked: public runtime script anchor mismatch")
+p.write_text(s.replace(anchor, replacement))
+PY
+node --check /app/web/server-wrapper.js
 # Only the explicit lab runtime uses a lean supervisor. Keep the upstream
 # startup/migration/disabled-job logic intact. No PM2/uv subprocess wrappers.
 python - <<'PY'
