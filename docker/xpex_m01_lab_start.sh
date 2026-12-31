@@ -8,6 +8,13 @@ set -eu
 [ "${PORT:-}" = 10000 ] && [ "${WEB_PORT:-8000}" = 8000 ] && [ "${LEARNHOUSE_PORT:-9000}" = 9000 ] || { echo "XPEX_M01_LAB blocked: unexpected public/internal ports"; exit 99; }
 export HOSTNAME=127.0.0.1
 
+# Isolated ephemeral cache for authentication rate limits and sessions.
+# Learning records remain in Neon. Do not connect to any other product's cache.
+[ "${LEARNHOUSE_REDIS_CONNECTION_STRING:-}" = redis://127.0.0.1:6379/0 ] || { echo "XPEX_M01_LAB blocked: isolated Redis required"; exit 99; }
+redis-server --bind 127.0.0.1 --port 6379 --protected-mode yes --save "" --appendonly no --maxmemory 32mb --maxmemory-policy noeviction --daemonize yes
+[ "$(redis-cli -h 127.0.0.1 -p 6379 ping)" = PONG ] || { echo "XPEX_M01_LAB blocked: Redis unavailable"; exit 99; }
+echo "XPEX_M01_LAB Redis loopback ready"
+
 # The name and branch of the PostgreSQL database must be explicit.
 python - <<'PY'
 import os

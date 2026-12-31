@@ -109,6 +109,8 @@ RUN bun install --production
 
 # Copy configs and scripts
 WORKDIR /app
+# Isolated review branch only: loopback Redis for LearnHouse's native auth limits.
+RUN apt-get update && apt-get install -y --no-install-recommends redis-server && rm -rf /var/lib/apt/lists/*
 COPY ./docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY ./docker/render-nginx-config.sh /app/render-nginx-config.sh
 COPY ./apps/api/docker-entrypoint.sh /app/api/docker-entrypoint.sh

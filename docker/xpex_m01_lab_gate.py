@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import socket
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +71,14 @@ class GateHandler(BaseHTTPRequestHandler):
         if self.path == ENTER:
             self.respond(200, PAGE, {"Content-Type": "text/html; charset=utf-8"})
         elif self.path == "/__xpex_lab_ready":
-            self.respond(204)
+            try:
+                with socket.create_connection(("127.0.0.1", 6379), timeout=1) as redis:
+                    redis.sendall(b"*1\r\n$4\r\nPING\r\n")
+                    with redis.makefile("rb") as response:
+                        pong = response.readline(16)
+                self.respond(204 if hmac.compare_digest(pong, b"+PONG\r\n") else 503)
+            except OSError:
+                self.respond(503)
         elif self.path == VERIFY:
             try:
                 cookie = SimpleCookie()
