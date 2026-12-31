@@ -35,6 +35,8 @@ server {
     listen 10000;
     listen [::]:10000;
     server_name localhost;
+    access_log off;
+    error_log /dev/stderr warn;
     auth_request /__xpex_lab_verify;
     location = /__xpex_lab_enter {
         auth_request off;
@@ -55,8 +57,18 @@ server {
         auth_request off;
         proxy_pass http://127.0.0.1:9444/__xpex_stage_health;
     }
-    location = /__xpex_lab_import {
+    location = /__xpex_lab_upload {
         client_max_body_size 11m;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        proxy_pass http://127.0.0.1:9444;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 180s;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-XPeX-Stage-Key $http_x_xpex_stage_key;
+    }
+    location = /__xpex_lab_import {
+        client_max_body_size 1k;
         proxy_pass http://127.0.0.1:9444;
         proxy_read_timeout 260s;
         proxy_send_timeout 60s;

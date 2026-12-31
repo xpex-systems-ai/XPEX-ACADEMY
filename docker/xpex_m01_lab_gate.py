@@ -10,7 +10,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from xpex_m01_lab_import import LOCK, ZIP_SIZE, authorized, import_package, stage_target
+from xpex_m01_lab_import import LOCK, ZIP_SIZE, authorized, import_uploaded, receive_package, stage_target
 
 COOKIE = "xpex_m01_lab"
 TTL = 7200
@@ -100,6 +100,9 @@ class GateHandler(BaseHTTPRequestHandler):
             self.respond(404)
 
     def do_POST(self) -> None:
+        if self.path == "/__xpex_lab_upload":
+            self.do_upload()
+            return
         if self.path == "/__xpex_lab_import":
             self.do_import()
             return
@@ -164,7 +167,7 @@ class GateHandler(BaseHTTPRequestHandler):
         finally:
             LOCK.release()
 
-    def do_import(self) -> None:
+    def do_upload(self) -> None:
         try:
             if not self.stage_authorized():
                 self.respond(403)
@@ -173,7 +176,20 @@ class GateHandler(BaseHTTPRequestHandler):
             if length != ZIP_SIZE or self.headers.get_content_type() != "application/zip":
                 self.respond(400)
                 return
-            outcome = import_package(self.rfile, length)
+            outcome = receive_package(self.rfile, length)
+            self.respond(200 if outcome == "PACKAGE_READY" else 409, outcome.encode("ascii"))
+        except (ValueError, OSError, TypeError):
+            self.respond(400)
+
+    def do_import(self) -> None:
+        try:
+            if not self.stage_authorized():
+                self.respond(403)
+                return
+            if self.headers.get("Content-Length", "0") != "0":
+                self.respond(400)
+                return
+            outcome = import_uploaded()
             self.respond(200 if outcome == "STAGED_PRIVATE" else 409, outcome.encode("ascii"))
         except (ValueError, OSError, TypeError):
             self.respond(400)

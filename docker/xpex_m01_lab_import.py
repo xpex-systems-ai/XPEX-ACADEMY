@@ -22,6 +22,8 @@ FILES = {
     "SHA256SUMS.txt": 416,
 }
 LOCK = threading.Lock()
+PACKAGE_DIR = tempfile.TemporaryDirectory(prefix="xpex-m01-stage-upload-")
+UPLOADED = Path(PACKAGE_DIR.name) / "approved.zip"
 
 
 def authorized(token: str) -> bool:
@@ -91,6 +93,50 @@ def extract_exact(path: Path, directory: Path) -> Path:
             with archive.open(info) as source, (target / Path(info.filename).name).open("xb") as destination:
                 shutil.copyfileobj(source, destination)
     return target
+
+
+def receive_package(stream, length: int) -> str:
+    if length != ZIP_SIZE:
+        return "PACKAGE_SIZE_MISMATCH"
+    if not LOCK.acquire(blocking=False):
+        return "IMPORT_BUSY"
+    temporary = UPLOADED.with_suffix(".partial")
+    try:
+        stage_target()
+        if UPLOADED.exists():
+            with UPLOADED.open("rb") as f:
+                if UPLOADED.stat().st_size == ZIP_SIZE and hashlib.file_digest(f, "sha256").hexdigest() == ZIP_SHA256:
+                    return "PACKAGE_READY"
+            return "PACKAGE_INTEGRITY_BLOCKED"
+        remaining = length
+        digest = hashlib.sha256()
+        with temporary.open("xb") as destination:
+            while remaining:
+                data = stream.read(min(256 * 1024, remaining))
+                if not data:
+                    return "PACKAGE_TRUNCATED"
+                destination.write(data)
+                digest.update(data)
+                remaining -= len(data)
+        if digest.hexdigest() != ZIP_SHA256:
+            return "PACKAGE_INTEGRITY_BLOCKED"
+        os.replace(temporary, UPLOADED)
+        return "PACKAGE_READY"
+    except (ValueError, OSError):
+        return "PACKAGE_UPLOAD_BLOCKED"
+    finally:
+        temporary.unlink(missing_ok=True)
+        LOCK.release()
+
+
+def import_uploaded() -> str:
+    if not UPLOADED.is_file():
+        return "PACKAGE_NOT_READY"
+    with UPLOADED.open("rb") as source:
+        result = import_package(source, UPLOADED.stat().st_size)
+    if result == "STAGED_PRIVATE":
+        UPLOADED.unlink(missing_ok=True)
+    return result
 
 
 def import_package(stream, length: int) -> str:
