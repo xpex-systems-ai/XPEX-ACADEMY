@@ -119,7 +119,7 @@ async def _verify_course_activity_access(
     activity_uuid: str,
     current_user: PublicUser | AnonymousUser | APITokenUser,
     db_session: AsyncSession,
-) -> None:
+) -> bool:
     """
     Verify user has read access to the course/activity.
 
@@ -151,6 +151,7 @@ async def _verify_course_activity_access(
 
     if not decision.allowed:
         raise HTTPException(status_code=403, detail=decision.reason)
+    return isinstance(activity.extra_metadata, dict) and "xpex_journey" in activity.extra_metadata
 
 
 async def _verify_podcast_episode_access(
@@ -221,7 +222,7 @@ async def stream_activity_video(
     SECURITY: Validates user has read access to the course via RBAC.
     """
     # SECURITY: Verify user has access to this course/activity
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
 
     # Construct and validate the file path
     file_path = validate_video_path(
@@ -249,7 +250,7 @@ async def stream_activity_video(
 
     # S3/R2: redirect to object storage so the browser streams directly. RBAC
     # was already enforced above, so the short-lived presigned URL is safe.
-    redirect = _redirect_to_storage(file_path)
+    redirect = None if private_journey is True else _redirect_to_storage(file_path)
     if redirect:
         return redirect
 
@@ -329,7 +330,7 @@ async def stream_activity_hls(
 
     SECURITY: RBAC runs before any content is read or any URL is signed.
     """
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
 
     rel = _safe_hls_relpath(hls_path)
     if rel is None:
@@ -350,7 +351,7 @@ async def stream_activity_hls(
         body = rewrite_playlist(
             raw.decode("utf-8", errors="replace"),
             playlist_dir_key,
-            generate_presigned_get_url,
+            (lambda _key: None) if private_journey is True else generate_presigned_get_url,
         )
         return Response(
             content=body,
@@ -358,7 +359,7 @@ async def stream_activity_hls(
             headers={
                 # Shorter than the presign TTL so cached playlists never carry
                 # expired segment URLs.
-                "Cache-Control": "private, max-age=300",
+                "Cache-Control": "private, no-store" if private_journey is True else "private, max-age=300",
                 "X-Content-Type-Options": "nosniff",
             },
         )
@@ -377,7 +378,7 @@ async def stream_activity_hls(
 
     # Segment request. In S3 mode the player uses presigned URLs directly, so
     # this is only hit in local mode — but redirect defensively if S3 is on.
-    redirect = _redirect_to_storage(asset_key)
+    redirect = None if private_journey is True else _redirect_to_storage(asset_key)
     if redirect:
         return redirect
     raw = await asyncio.to_thread(read_file_content, asset_key)
@@ -419,7 +420,7 @@ async def stream_block_hls(
     db_session: AsyncSession = _DB_DEP,
 ):
     """Serve a video block's HLS assets. RBAC runs before any content/URL signing."""
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
 
     rel = _safe_hls_relpath(hls_path)
     if rel is None:
@@ -443,12 +444,12 @@ async def stream_block_hls(
         body = rewrite_playlist(
             raw.decode("utf-8", errors="replace"),
             playlist_dir_key,
-            generate_presigned_get_url,
+            (lambda _key: None) if private_journey is True else generate_presigned_get_url,
         )
         return Response(
             content=body,
             media_type=_HLS_MIME[".m3u8"],
-            headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+            headers={"Cache-Control": "private, no-store" if private_journey is True else "private, max-age=300", "X-Content-Type-Options": "nosniff"},
         )
 
     if ext == ".key":
@@ -461,7 +462,7 @@ async def stream_block_hls(
             headers={"Cache-Control": "private, no-store"},
         )
 
-    redirect = _redirect_to_storage(asset_key)
+    redirect = None if private_journey is True else _redirect_to_storage(asset_key)
     if redirect:
         return redirect
     raw = await asyncio.to_thread(read_file_content, asset_key)
@@ -503,7 +504,7 @@ async def stream_activity_captions(
     db_session: AsyncSession = _DB_DEP,
 ):
     """Serve a WebVTT caption track. RBAC runs before any content is read."""
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
     if not _CAPTION_LANG_RE.match(lang):
         raise HTTPException(status_code=404, detail="Caption track not found")
     asset_key = (
@@ -517,7 +518,7 @@ async def stream_activity_captions(
         content=raw,
         media_type="text/vtt; charset=utf-8",
         headers={
-            "Cache-Control": "private, max-age=300",
+            "Cache-Control": "private, no-store" if private_journey is True else "private, max-age=300",
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -550,7 +551,7 @@ async def stream_block_audio(
     SECURITY: Validates user has read access to the course via RBAC.
     """
     # SECURITY: Verify user has access to this course/activity
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
 
     # Construct and validate the file path
     file_path = validate_video_path(
@@ -581,7 +582,7 @@ async def stream_block_audio(
 
     # S3/R2: redirect to object storage so the browser streams directly. RBAC
     # was already enforced above, so the short-lived presigned URL is safe.
-    redirect = _redirect_to_storage(file_path)
+    redirect = None if private_journey is True else _redirect_to_storage(file_path)
     if redirect:
         return redirect
 
@@ -721,7 +722,7 @@ async def stream_block_video(
     SECURITY: Validates user has read access to the course via RBAC.
     """
     # SECURITY: Verify user has access to this course/activity
-    await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
+    private_journey = await _verify_course_activity_access(request, course_uuid, activity_uuid, current_user, db_session)
 
     # Construct and validate the file path
     file_path = validate_video_path(
@@ -752,7 +753,7 @@ async def stream_block_video(
 
     # S3/R2: redirect to object storage so the browser streams directly. RBAC
     # was already enforced above, so the short-lived presigned URL is safe.
-    redirect = _redirect_to_storage(file_path)
+    redirect = None if private_journey is True else _redirect_to_storage(file_path)
     if redirect:
         return redirect
 

@@ -1,13 +1,15 @@
 import asyncio
 import logging
-from typing import Literal, Optional
-import boto3
-import botocore.config
-from botocore.exceptions import BotoCoreError, ClientError
 import os
-from fastapi import HTTPException, UploadFile
+from pathlib import Path
+from typing import Literal
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from config.config import get_learnhouse_config
+from fastapi import HTTPException, UploadFile
 from src.security.file_validation import validate_upload
+from src.services.courses.transfer.storage_utils import storage_s3_options
 from src.services.utils.video_processing import ensure_faststart
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,7 @@ async def upload_file(
     uuid: str,
     allowed_types: list[str],
     filename_prefix: str,
-    max_size: Optional[int] = None,
+    max_size: int | None = None,
 ) -> str:
     """
     Secure file upload with validation.
@@ -64,6 +66,7 @@ async def upload_file(
         The saved filename
     """
     from uuid import uuid4
+
     from src.security.file_validation import get_safe_filename
     
     # Validate the file
@@ -92,7 +95,7 @@ async def upload_content(
     uuid: str,  # org_uuid or user_uuid
     file_binary: bytes,
     file_and_format: str,
-    allowed_formats: Optional[list[str]] = None,
+    allowed_formats: list[str] | None = None,
 ):
     # Get Learnhouse Config
     learnhouse_config = get_learnhouse_config()
@@ -103,12 +106,11 @@ async def upload_content(
     content_delivery = learnhouse_config.hosting_config.content_delivery.type
 
     # Check if format file is allowed
-    if allowed_formats:
-        if file_format not in allowed_formats:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File format {file_format} not allowed",
-            )
+    if allowed_formats and file_format not in allowed_formats:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File format {file_format} not allowed",
+        )
 
     # Canonicalize + containment-check the destination so a crafted filename or
     # directory can't escape the content root (prevents path traversal).
@@ -118,9 +120,7 @@ async def upload_content(
 
     if content_delivery == "filesystem":
         # upload file to server
-        with open(safe_path, "wb") as f:
-            f.write(file_binary)
-            f.close()
+        await asyncio.to_thread(Path(safe_path).write_bytes, file_binary)
         # Move the MP4 index atom to the front so long videos stream/seek
         # smoothly over HTTP (no-op for non-MP4 and when ffmpeg is absent).
         # Runs in a thread — the ffmpeg subprocess must not block the event loop.
@@ -130,7 +130,7 @@ async def upload_content(
         s3 = boto3.client(
             "s3",
             endpoint_url=learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url,
-            config=botocore.config.Config(connect_timeout=10, read_timeout=60, retries={"max_attempts": 2}),
+            **storage_s3_options(learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url),
         )
 
         bucket_name = learnhouse_config.hosting_config.content_delivery.s3api.bucket_name or "learnhouse-media"
@@ -139,8 +139,7 @@ async def upload_content(
         s3_key = f"content/{type_of_dir}/{uuid}/{directory}/{file_and_format}"
 
         # Write to local temp file for S3 upload
-        with open(local_path, "wb") as f:
-            f.write(file_binary)
+        await asyncio.to_thread(Path(local_path).write_bytes, file_binary)
 
         # Move the MP4 index atom to the front before uploading so long videos
         # stream/seek smoothly from R2 (no-op for non-MP4 and when ffmpeg is
@@ -195,7 +194,7 @@ async def read_content(
         s3 = boto3.client(
             "s3",
             endpoint_url=learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url,
-            config=botocore.config.Config(connect_timeout=10, read_timeout=60, retries={"max_attempts": 2}),
+            **storage_s3_options(learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url),
         )
         bucket_name = learnhouse_config.hosting_config.content_delivery.s3api.bucket_name or "learnhouse-media"
         s3_key = f"content/{type_of_dir}/{uuid}/{directory}/{file_and_format}"

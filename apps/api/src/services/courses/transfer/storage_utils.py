@@ -11,7 +11,8 @@ import functools
 import logging
 import os
 import threading
-from typing import Optional
+from urllib.parse import urlsplit
+
 import boto3
 import botocore.config
 from botocore.exceptions import ClientError, NoCredentialsError
@@ -26,7 +27,7 @@ _s3_client_lock = threading.Lock()
 _CONTENT_ROOT = "content"
 
 
-def _validate_local_path(file_path: str) -> Optional[str]:
+def _validate_local_path(file_path: str) -> str | None:
     """Validate a local filesystem path for reading.
 
     Rejects NUL bytes, ``..`` traversal components and absolute paths, then
@@ -64,6 +65,26 @@ def get_content_delivery_type() -> str:
     return learnhouse_config.hosting_config.content_delivery.type
 
 
+def storage_s3_options(endpoint_url: str | None) -> dict:
+    """Consistent signing and path addressing for the configured S3 provider."""
+    host = urlsplit(endpoint_url or "").hostname or ""
+    supabase = host.endswith(".supabase.co")
+    region = os.environ.get("LEARNHOUSE_S3_API_REGION")
+    if supabase and not region:
+        raise ValueError("Supabase Storage requires its explicit project region")
+    region = region or "auto"
+    return {
+        "region_name": region,
+        "config": botocore.config.Config(
+            signature_version="s3v4",
+            connect_timeout=10,
+            read_timeout=60,
+            retries={"max_attempts": 2},
+            s3={"addressing_style": "path"} if supabase else {},
+        ),
+    }
+
+
 def get_storage_client():
     """
     Get boto3 S3 client if S3 is configured, otherwise return None.
@@ -80,23 +101,8 @@ def get_storage_client():
         if _s3_client is not None:
             return _s3_client
         learnhouse_config = get_learnhouse_config()
-        # Cloudflare R2 requires SigV4 and the "auto" region; without this,
-        # botocore falls back to SigV2 for presigned URLs (the legacy
-        # AWSAccessKeyId/Signature/Expires form), which R2 rejects with 401.
-        # Overridable via LEARNHOUSE_S3_API_REGION for real AWS S3 / MinIO, which
-        # validate the region against the endpoint.
-        region = os.environ.get("LEARNHOUSE_S3_API_REGION") or "auto"
-        _s3_client = boto3.client(
-            "s3",
-            endpoint_url=learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url,
-            region_name=region,
-            config=botocore.config.Config(
-                signature_version="s3v4",
-                connect_timeout=10,
-                read_timeout=60,
-                retries={"max_attempts": 2},
-            ),
-        )
+        endpoint = learnhouse_config.hosting_config.content_delivery.s3api.endpoint_url
+        _s3_client = boto3.client("s3", endpoint_url=endpoint, **storage_s3_options(endpoint))
         return _s3_client
 
 
@@ -121,7 +127,7 @@ PRESIGNED_URL_TTL_SECONDS = 24 * 60 * 60
 
 def generate_presigned_get_url(
     s3_key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS
-) -> Optional[str]:
+) -> str | None:
     """
     Generate a presigned GET URL for an object so the browser can fetch it
     directly from S3/R2 (with native HTTP Range support) instead of proxying
@@ -143,12 +149,12 @@ def generate_presigned_get_url(
             Params={"Bucket": get_s3_bucket_name(), "Key": s3_key},
             ExpiresIn=expires_in,
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
         logger.error("Failed to presign URL for %s: %s", s3_key, e)
         return None
 
 
-def read_file_content(file_path: str) -> Optional[bytes]:
+def read_file_content(file_path: str) -> bytes | None:
     """
     Read file content based on configured content delivery type.
 
@@ -182,7 +188,7 @@ def read_file_content(file_path: str) -> Optional[bytes]:
             except NoCredentialsError:
                 logger.error("S3 credentials not configured")
                 return None
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
                 logger.error("Error reading from S3: %s", e)
                 return None
         return None
@@ -221,7 +227,7 @@ def file_exists(file_path: str) -> bool:
                 return True
             except ClientError:
                 return False
-            except Exception:
+            except Exception:  # noqa: BLE001 - preserve legacy storage failure contract
                 return False
         return False
     else:
@@ -262,7 +268,7 @@ def list_directory(dir_path: str) -> list[str]:
                                 files.append(filename)
             except ClientError:
                 pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
                 logger.error("Error listing S3 directory: %s", e)
         return files
     else:
@@ -307,7 +313,7 @@ def walk_directory(base_path: str):
                                 all_paths.add(rel_path)
             except ClientError:
                 pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
                 logger.error("Error walking S3 directory: %s", e)
 
         if not all_paths:
@@ -381,7 +387,7 @@ def upload_to_s3(file_path: str, content: bytes) -> bool:
     except ClientError as e:
         logger.error("S3 upload error for %s: %s", file_path, e)
         return False
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
         logger.error("Error uploading to S3: %s", e)
         return False
 
@@ -430,7 +436,7 @@ def upload_file_to_s3(s3_key: str, local_path: str) -> bool:
     except ClientError as e:
         logger.error("S3 upload error for %s: %s", s3_key, e)
         return False
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
         logger.error("Error uploading to S3: %s", e)
         return False
 
@@ -465,7 +471,7 @@ def delete_storage_directory(dir_path: str) -> bool:
                             Bucket=bucket,
                             Delete={'Objects': delete_keys},
                         )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
                 logger.error("Error deleting S3 directory %s: %s", dir_path, e)
                 success = False
 
@@ -473,8 +479,8 @@ def delete_storage_directory(dir_path: str) -> bool:
     if os.path.exists(dir_path):
         try:
             shutil.rmtree(dir_path, ignore_errors=True)
-        except Exception:
-            pass
+        except OSError:
+            logger.warning("Local storage cleanup could not be completed")
 
     return success
 
@@ -499,7 +505,7 @@ def delete_storage_file(file_path: str) -> bool:
                     Bucket=get_s3_bucket_name(),
                     Key=file_path,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - preserve legacy storage failure contract
                 logger.error("Error deleting S3 file %s: %s", file_path, e)
                 return False
 
@@ -507,8 +513,8 @@ def delete_storage_file(file_path: str) -> bool:
     if os.path.exists(file_path):
         try:
             os.remove(file_path)
-        except Exception:
-            pass
+        except OSError:
+            logger.warning("Local storage cleanup could not be completed")
 
     return True
 

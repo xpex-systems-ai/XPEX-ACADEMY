@@ -3,7 +3,6 @@
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-
 from src.core.events.database import get_db_session
 from src.routers import stream as stream_mod
 from src.routers.stream import router as stream_router
@@ -323,3 +322,39 @@ async def test_podcast_audio_redirects_in_s3(
         f"/audio/{org.org_uuid}/pod_test/ep_test/a.mp3", follow_redirects=False
     )
     assert r.status_code == 302
+
+
+async def test_private_journey_hls_never_presigns_and_revoked_user_denied(
+    client_factory, monkeypatch, db, org, course, chapter, activity, admin_user, regular_user,
+):
+    from src.db.courses.activities import ActivitySubTypeEnum, ActivityTypeEnum
+    from src.services.xpex.launch_ops import (
+        StudentEnrollmentRequest,
+        enroll_launch_student,
+    )
+
+    course.public = False
+    activity.activity_type = ActivityTypeEnum.TYPE_VIDEO
+    activity.activity_sub_type = ActivitySubTypeEnum.SUBTYPE_VIDEO_HOSTED
+    activity.extra_metadata = {"xpex_journey": {"schema": "xpex.module-journey.v1", "role": "aula"}}
+    db.add(course)
+    db.add(activity)
+    await db.commit()
+    monkeypatch.setattr(stream_mod, "is_s3_enabled", lambda: True)
+    monkeypatch.setattr(stream_mod, "generate_presigned_get_url", lambda _key: pytest.fail("private object was signed"))
+    monkeypatch.setattr(stream_mod, "read_file_content", lambda key: b"#EXTM3U\n#EXTINF:6,\nseg_0000.ts\n" if key.endswith(".m3u8") else b"synthetic")
+    client = await client_factory(regular_user)
+    url = _url(org, course, activity, "v360p/index.m3u8")
+    assert (await client.get(url)).status_code == 403
+    await enroll_launch_student(StudentEnrollmentRequest(organization_slug=org.slug,email=regular_user.email,course_uuid=course.course_uuid),admin_user,db)
+    response = await client.get(url)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "seg_0000.ts" in response.text
+    segment = await client.get(_url(org, course, activity, "v360p/seg_0000.ts"), follow_redirects=False)
+    assert segment.status_code == 200 and segment.content == b"synthetic"
+    assert "location" not in segment.headers and "no-store" in segment.headers["cache-control"]
+    activity.published = False
+    db.add(activity)
+    await db.commit()
+    assert (await client.get(url)).status_code == 403

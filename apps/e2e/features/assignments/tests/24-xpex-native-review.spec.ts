@@ -244,7 +244,10 @@ test('guided module opens nine authorized native activities and persists actual 
     })
     ids[role]=created.activity_uuid
   }
+  const gatedStudentToken = await login(s.student.email,s.student.password)
+  await expect(req('GET','/activities/'+ids.mapa,gatedStudentToken)).rejects.toThrow(/403/)
   await req('POST','/xpex/launch/students/enroll',s.adminToken,{organization_slug:ORG_SLUG,email:s.student.email,course_uuid:s.seeded.courseUuid})
+  expect((await req('GET','/activities/'+ids.mapa,gatedStudentToken)).activity_uuid).toBe(ids.mapa)
   await page.goto(BASE_URL+'/xpex/courses/'+s.bareCourseUuid)
   const journey=page.getByRole('region',{name:'Jornada guiada do módulo'})
   await expect(journey).toBeVisible({timeout:30000})

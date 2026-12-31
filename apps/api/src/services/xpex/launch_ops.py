@@ -7,7 +7,6 @@ from fastapi import HTTPException, Request, status
 from pydantic import BaseModel, EmailStr
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
 from src.db.courses.courses import Course
 from src.db.organizations import Organization
 from src.db.trail_runs import StatusEnum, TrailRun
@@ -16,6 +15,7 @@ from src.db.user_organizations import UserOrganization
 from src.db.users import PublicUser, User
 from src.security.org_auth import is_org_admin
 from src.services.orgs.users import invite_batch_users
+from src.services.xpex.module_journey import ENROLLMENT_MARKER, admin_enrollment_marker
 
 
 class StudentInviteRequest(BaseModel):
@@ -174,6 +174,13 @@ async def enroll_launch_student(
         )
     ).scalars().first()
     if existing_run is not None:
+        if existing_run.status == StatusEnum.STATUS_CANCELLED:
+            raise HTTPException(status_code=409, detail="Cancelled enrollment must be reviewed")
+        if existing_run.org_id != organization.id:
+            raise HTTPException(status_code=403, detail="Enrollment scope mismatch")
+        existing_run.data = {**(existing_run.data or {}), ENROLLMENT_MARKER: admin_enrollment_marker(course, student.id)}
+        db_session.add(existing_run)
+        await db_session.commit()
         return {
             "status": "already_enrolled",
             "student": {"user_uuid": student.user_uuid, "email": student.email},
@@ -187,6 +194,7 @@ async def enroll_launch_student(
         org_id=organization.id,
         user_id=student.id,
         status=StatusEnum.STATUS_IN_PROGRESS,
+        data={ENROLLMENT_MARKER: admin_enrollment_marker(course, student.id)},
         creation_date=now,
         update_date=now,
     )

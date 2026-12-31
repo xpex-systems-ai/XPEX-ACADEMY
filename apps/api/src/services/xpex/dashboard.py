@@ -19,7 +19,7 @@ from src.services.courses.locks import (
     is_locked_for_user,
     is_org_admin,
 )
-from src.services.xpex.module_journey import journey_role
+from src.services.xpex.module_journey import has_admin_enrollment, journey_role
 
 
 def progress_percent(completed: int, total: int) -> int | None:
@@ -166,6 +166,7 @@ async def get_student_dashboard(
         user.id, restricted_uuids, db_session
     )
 
+    granted_ids = {run.course_id for run in runs if has_admin_enrollment(run, course_map[run.course_id], user.id)}
     accessible_by_course: dict[int, list[dict]] = defaultdict(list)
     accessible_ids_by_course: dict[int, set[int]] = defaultdict(set)
     for (
@@ -181,6 +182,11 @@ async def get_student_dashboard(
         chapter_lock_type,
         activity_extra_metadata,
     ) in ordered_scope:
+        if isinstance(activity_extra_metadata, dict) and "xpex_journey" in activity_extra_metadata:
+            if course_map[course_id].public or journey_role(activity_extra_metadata, activity_type, activity_sub_type) is None:
+                continue
+            if not admin and course_id not in granted_ids:
+                continue
         chapter_locked = await is_locked_for_user(
             chapter_lock_type,
             chapter_uuid,
